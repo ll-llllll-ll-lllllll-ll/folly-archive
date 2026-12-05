@@ -36,6 +36,18 @@
       overflow: hidden;
       background: var(--map-paper);
       isolation: isolate;
+      touch-action: none;
+      cursor: grab;
+      overscroll-behavior: contain;
+    }
+    #pure-map.is-dragging { cursor: grabbing; }
+    #map-world {
+      position: absolute;
+      inset: 0;
+      transform-origin: 50% 50%;
+      transform: translate3d(0,0,0) scale(1.22);
+      will-change: transform;
+      pointer-events: none;
     }
     #map-art {
       display: block;
@@ -53,7 +65,7 @@
     #map-markers { position: absolute; inset: 0; pointer-events: none; }
     .map-marker {
       position: absolute;
-      transform: translate(-50%, -50%);
+      transform: translate(-50%, -50%) scale(var(--marker-inverse-scale, .819672));
       border-radius: 50%;
       background: var(--map-marker);
       box-shadow: 0 0 2.5px var(--map-shadow);
@@ -122,6 +134,7 @@
     #export-tools button:hover,
     #export-tools button:focus-visible { background: rgba(60, 55, 45, .09); }
     #export-tools button:disabled { opacity: .38; cursor: progress; }
+    #export-tools .hint { font-size: 9px; opacity: .58; padding: 0 6px; white-space: nowrap; }
     #export-tools .divider { width: 1px; height: 15px; background: rgba(50, 47, 40, .15); }
     #export-tools .close { font-size: 16px; line-height: 10px; padding: 7px 6px; }
     #status {
@@ -148,15 +161,23 @@
 <body>
   <!-- One complete, non-repeating 4000 x 3000 map: no HUD, labels, borders or controls. -->
   <main id="pure-map" aria-label="墟域图：纯净地图">
-    <img id="map-art" src="assets/ruin-map.svg" alt="Ruin Atlas map" draggable="false">
-    <div id="map-markers" aria-hidden="true"></div>
+    <div id="map-world">
+      <img id="map-art" src="assets/ruin-map.svg" alt="Ruin Atlas map" draggable="false">
+      <div id="map-markers" aria-hidden="true"></div>
+    </div>
   </main>
 
   <!-- Hover/tap the bottom-right corner, or press E; controls never enter the export. -->
   <button id="export-hotspot" type="button" aria-label="显示导出菜单" title="导出地图 PNG"></button>
   <nav id="export-tools" aria-label="地图导出">
-    <button type="button" data-export-width="4000">PNG 4000 × 3000</button>
-    <button type="button" data-export-width="8000">PNG 8000 × 6000</button>
+    <span class="hint">拖动 · 滚轮缩放 · Alt 精细</span>
+    <span class="divider" aria-hidden="true"></span>
+    <button type="button" data-view="out" title="缩小">−</button>
+    <button type="button" data-view="fit" title="显示完整地图">适配</button>
+    <button type="button" data-view="in" title="放大">＋</button>
+    <span class="divider" aria-hidden="true"></span>
+    <button type="button" data-export-width="4000">4K 截图</button>
+    <button type="button" data-export-width="8000">8K 截图</button>
     <span class="divider" aria-hidden="true"></span>
     <button class="close" type="button" aria-label="关闭导出菜单">×</button>
   </nav>
@@ -178,6 +199,7 @@
     const offsetY = 0;
     const image = document.getElementById("map-art");
     const stage = document.getElementById("pure-map");
+    const world = document.getElementById("map-world");
     const layer = document.getElementById("map-markers");
     const hotspot = document.getElementById("export-hotspot");
     const tools = document.getElementById("export-tools");
