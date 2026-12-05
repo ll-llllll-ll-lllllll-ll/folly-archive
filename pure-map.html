@@ -298,6 +298,155 @@
     }
     layer.appendChild(fragment);
 
+    // Map state is expressed in CSS pixels, with its origin at the map center.
+    // Screenshot/export uses these exact same parameters.
+    const view = { zoom: 1.22, x: 0, y: 0 };
+    const MIN_ZOOM = 1, MAX_ZOOM = 12;
+    const fingers = new Map();
+    let dragging = null, pinch = null, paintFrame = 0;
+    let lastStageWidth = stage.clientWidth || 1;
+    let lastStageHeight = stage.clientHeight || 1;
+
+    function limitPan() {
+      const w = stage.clientWidth || 1, h = stage.clientHeight || 1;
+      const dx = (view.zoom - 1) * w / 2;
+      const dy = (view.zoom - 1) * h / 2;
+      view.x = clamp(view.x, -dx, dx);
+      view.y = clamp(view.y, -dy, dy);
+    }
+
+    function paintView() {
+      paintFrame = 0;
+      world.style.transform = "translate3d(" + view.x.toFixed(4) +
+        "px," + view.y.toFixed(4) + "px,0) scale(" + view.zoom.toFixed(7) + ")";
+      stage.style.setProperty("--marker-inverse-scale", String(1 / view.zoom));
+    }
+
+    function requestViewPaint() {
+      if (!paintFrame) paintFrame = requestAnimationFrame(paintView);
+    }
+
+    function setViewport(zoom, x, y) {
+      view.zoom = clamp(zoom, MIN_ZOOM, MAX_ZOOM);
+      view.x = x;
+      view.y = y;
+      limitPan();
+      requestViewPaint();
+    }
+
+    // Zoom around the actual cursor position, rather than drifting to center.
+    function zoomAt(nextZoom, anchorX, anchorY, baseZoom = view.zoom, baseX = view.x, baseY = view.y) {
+      const z = clamp(nextZoom, MIN_ZOOM, MAX_ZOOM);
+      const cx = (stage.clientWidth || 1) / 2;
+      const cy = (stage.clientHeight || 1) / 2;
+      const factor = z / baseZoom;
+      setViewport(z,
+        anchorX - cx - (anchorX - cx - baseX) * factor,
+        anchorY - cy - (anchorY - cy - baseY) * factor);
+    }
+
+    function relativePoint(clientX, clientY) {
+      const rect = stage.getBoundingClientRect();
+      return { x: clientX - rect.left, y: clientY - rect.top };
+    }
+
+    function startPinch() {
+      if (fingers.size < 2) return;
+      const [a, b] = [...fingers.values()];
+      pinch = {
+        center: relativePoint((a.x + b.x) / 2, (a.y + b.y) / 2),
+        distance: Math.max(1, Math.hypot(b.x - a.x, b.y - a.y)),
+        zoom: view.zoom, x: view.x, y: view.y
+      };
+      dragging = null;
+    }
+
+    stage.addEventListener("pointerdown", event => {
+      if (event.pointerType === "mouse" && event.button !== 0) return;
+      event.preventDefault();
+      stage.setPointerCapture?.(event.pointerId);
+      fingers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (fingers.size === 1) {
+        dragging = { id: event.pointerId, x: event.clientX, y: event.clientY };
+        pinch = null;
+      } else startPinch();
+      stage.classList.add("is-dragging");
+    });
+
+    stage.addEventListener("pointermove", event => {
+      if (!fingers.has(event.pointerId)) return;
+      event.preventDefault();
+      fingers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (fingers.size >= 2) {
+        if (!pinch) startPinch();
+        const [a, b] = [...fingers.values()];
+        const center = relativePoint((a.x + b.x) / 2, (a.y + b.y) / 2);
+        const distance = Math.max(1, Math.hypot(b.x - a.x, b.y - a.y));
+        const z = clamp(pinch.zoom * distance / pinch.distance, MIN_ZOOM, MAX_ZOOM);
+        const cx = (stage.clientWidth || 1) / 2, cy = (stage.clientHeight || 1) / 2;
+        const factor = z / pinch.zoom;
+        setViewport(z,
+          center.x - cx - (pinch.center.x - cx - pinch.x) * factor,
+          center.y - cy - (pinch.center.y - cy - pinch.y) * factor);
+      } else if (dragging?.id === event.pointerId) {
+        const sensitivity = event.altKey ? .2 : 1;
+        const dx = (event.clientX - dragging.x) * sensitivity;
+        const dy = (event.clientY - dragging.y) * sensitivity;
+        dragging.x = event.clientX;
+        dragging.y = event.clientY;
+        setViewport(view.zoom, view.x + dx, view.y + dy);
+      }
+    });
+
+    function endPointer(event) {
+      if (!fingers.has(event.pointerId)) return;
+      fingers.delete(event.pointerId);
+      if (fingers.size >= 2) startPinch();
+      else if (fingers.size === 1) {
+        const [id, point] = [...fingers.entries()][0];
+        dragging = { id, x: point.x, y: point.y };
+        pinch = null;
+      } else {
+        dragging = null;
+        pinch = null;
+        stage.classList.remove("is-dragging");
+      }
+    }
+    stage.addEventListener("pointerup", endPointer);
+    stage.addEventListener("pointercancel", endPointer);
+    stage.addEventListener("lostpointercapture", endPointer);
+    stage.addEventListener("dragstart", event => event.preventDefault());
+
+    stage.addEventListener("wheel", event => {
+      event.preventDefault();
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? stage.clientHeight : 1;
+      const ratio = Math.exp(-event.deltaY * unit * .0012 * (event.altKey ? .22 : 1));
+      const anchor = relativePoint(event.clientX, event.clientY);
+      zoomAt(view.zoom * ratio, anchor.x, anchor.y);
+    }, { passive: false });
+
+    if ("ResizeObserver" in window) {
+      new ResizeObserver(() => {
+        const w = stage.clientWidth || 1, h = stage.clientHeight || 1;
+        view.x *= w / lastStageWidth;
+        view.y *= h / lastStageHeight;
+        lastStageWidth = w;
+        lastStageHeight = h;
+        limitPan();
+        requestViewPaint();
+      }).observe(stage);
+    }
+
+    tools.querySelectorAll("[data-view]").forEach(button =>
+      button.addEventListener("click", () => {
+        const action = button.dataset.view;
+        if (action === "fit") setViewport(1, 0, 0);
+        else zoomAt(view.zoom * (action === "in" ? 1.25 : 1 / 1.25),
+          stage.clientWidth / 2, stage.clientHeight / 2);
+      })
+    );
+    paintView();
+
     function notify(message) {
       status.textContent = message;
     }
