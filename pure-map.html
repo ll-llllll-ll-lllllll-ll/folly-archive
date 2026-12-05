@@ -517,7 +517,16 @@
       exporting = true;
       buttons.forEach(button => { button.disabled = true; });
       const outputHeight = Math.round(outputWidth * HEIGHT / WIDTH);
-      const scale = outputWidth / Math.max(1, stage.getBoundingClientRect().width);
+      const stageWidth = Math.max(1, stage.clientWidth);
+      const stageHeight = Math.max(1, stage.clientHeight);
+      const scaleX = outputWidth / stageWidth;
+      const scaleY = outputHeight / stageHeight;
+      // Snapshot once: subsequent pointer movements cannot alter this export.
+      const snapshot = { zoom: view.zoom, x: view.x, y: view.y };
+      const drawX = (stageWidth * (1 - snapshot.zoom) / 2 + snapshot.x) * scaleX;
+      const drawY = (stageHeight * (1 - snapshot.zoom) / 2 + snapshot.y) * scaleY;
+      const drawWidth = outputWidth * snapshot.zoom;
+      const drawHeight = outputHeight * snapshot.zoom;
       notify("正在生成 " + outputWidth + " × " + outputHeight + " PNG…");
       try {
         await imageLoaded(image);
@@ -534,14 +543,15 @@
         context.save();
         context.globalAlpha = film.opacity;
         context.globalCompositeOperation = film.blend;
-        const outputBlur = film.blur * scale;
+        const outputBlur = film.blur * snapshot.zoom * scaleX;
         if ("filter" in context) {
           context.filter = filterString(film, outputBlur);
-          context.drawImage(image, 0, 0, outputWidth, outputHeight);
+          context.drawImage(image, drawX, drawY, drawWidth, drawHeight);
         } else {
+          // SVG filter applies before the transformed image is drawn.
           context.drawImage(
-            await filteredSvgImage(outputWidth, outputHeight, outputBlur),
-            0, 0, outputWidth, outputHeight
+            await filteredSvgImage(outputWidth, outputHeight, film.blur * scaleX),
+            drawX, drawY, drawWidth, drawHeight
           );
         }
         context.restore();
@@ -551,15 +561,16 @@
         context.save();
         context.fillStyle = film.marker;
         context.shadowColor = "rgba(0,0,0,.17)";
-        context.shadowBlur = 2.5 * scale;
+        context.shadowBlur = 2.5 * scaleX;
         for (const point of points) {
+          const px = drawX + point.x * drawWidth;
+          const py = drawY + point.y * drawHeight;
+          // Markers remain fixed-size even when the map is zoomed in.
+          const radius = (point.type === "record" ? 3.8 : 4.7) * scaleX / 2;
+          if (px < -radius || px > outputWidth + radius ||
+              py < -radius || py > outputHeight + radius) continue;
           context.beginPath();
-          context.arc(
-            point.x * outputWidth,
-            point.y * outputHeight,
-            (point.type === "record" ? 3.8 : 4.7) * scale / 2,
-            0, Math.PI * 2
-          );
+          context.arc(px, py, radius, 0, Math.PI * 2);
           context.fill();
         }
         context.restore();
