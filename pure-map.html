@@ -5,18 +5,33 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#fffffb">
   <title>Ruin Atlas · Pure Map</title>
-  <!-- Only the map engine is shared: the archive's large UI scripts are not loaded. -->
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   <style>
-    :root { --paper: #fffffb; --marker-ink: #111; --marker-shadow: rgba(0,0,0,.25); }
+    :root {
+      --paper: #fffffb;
+      --marker-ink: #111;
+      --marker-shadow: rgba(0,0,0,.25);
+      --marker-scale: 1;
+      --ui-paper: rgba(250,247,239,.95);
+      --ui-line: rgba(50,47,40,.18);
+      --ui-text: #333;
+      --ui-soft: rgba(60,55,45,.09);
+      --frame-line: rgba(48,43,37,.34);
+      --frame-line-soft: rgba(48,43,37,.18);
+      --frame-line-faint: rgba(48,43,37,.11);
+    }
     *, *::before, *::after { box-sizing: border-box; }
     html, body {
-      margin: 0; width: 100%; height: 100%; overflow: hidden;
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
       background: var(--paper);
     }
-    body { font-family: "IBM Plex Mono", ui-monospace, monospace; }
-    /* Unbounded viewport. The native SVG retains its proportions, but the
-       Leaflet canvas fills the entire available browser window. */
+    body {
+      font-family: "IBM Plex Mono", ui-monospace, monospace;
+      color: var(--ui-text);
+    }
     #pure-map {
       position: fixed;
       inset: 0;
@@ -26,79 +41,398 @@
       overflow: hidden;
       background: var(--paper);
     }
-    #map { position: absolute; inset: 0; width: 100%; height: 100%; }
+    #map {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
     .leaflet-container { background: var(--paper); cursor: grab; }
-    .leaflet-container.leaflet-drag-target, .leaflet-grab.leaflet-drag-target { cursor: grabbing; }
+    .leaflet-container.leaflet-drag-target,
+    .leaflet-grab.leaflet-drag-target { cursor: grabbing; }
     .leaflet-control-container { display: none; }
     .leaflet-image-layer { image-rendering: auto !important; }
-    /* From production style.css: do not keep a stale bitmap compositor layer on zoom. */
     .leaflet-zoom-anim .leaflet-image-layer { will-change: auto; }
     .leaflet-marker-icon.ruin-marker {
-      border: none; background: none; pointer-events: none !important;
+      border: none;
+      background: none;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none !important;
     }
     .garden-dot, .record-dot {
-      display: block; border-radius: 50%;
+      display: block;
+      border-radius: 50%;
       background: var(--marker-ink);
       box-shadow: 0 0 2.5px var(--marker-shadow);
+      transform: scale(var(--marker-scale));
+      transform-origin: center center;
     }
-    /* Same original marker shapes, each slightly smaller than the main site. */
     .garden-dot { width: 5px; height: 5px; }
     .record-dot { width: 4px; height: 4px; }
 
-    /* Controls are outside the map and excluded from every exported PNG. */
+    #overlay-layer {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      z-index: 650;
+    }
+
+    /* print frame ------------------------------------------------------- */
+    #print-frame {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      display: block;
+      opacity: .88;
+    }
+    #print-frame.is-hidden { display: none; }
+    #print-outer,
+    #print-trim,
+    #print-safe,
+    #print-fold {
+      position: absolute;
+      pointer-events: none;
+    }
+    #print-outer {
+      border: 1px solid var(--frame-line-soft);
+      box-shadow: 0 0 0 1px rgba(255,255,251,.3) inset;
+    }
+    #print-trim {
+      border: 1px solid var(--frame-line);
+    }
+    #print-safe {
+      border: 1px dashed var(--frame-line-faint);
+    }
+    #print-fold {
+      width: 1px;
+      background: linear-gradient(to bottom,
+        rgba(48,43,37,.25),
+        rgba(48,43,37,.08));
+      transform: translateX(-.5px);
+    }
+    #print-meta {
+      position: absolute;
+      left: 0;
+      top: 0;
+      transform: translateY(-100%);
+      margin-top: -8px;
+      padding: 3px 6px;
+      font: 400 10px/1.2 "IBM Plex Mono", ui-monospace, monospace;
+      letter-spacing: .02em;
+      color: rgba(40,37,32,.72);
+      background: rgba(255,255,251,.78);
+      border: 1px solid rgba(48,43,37,.08);
+      white-space: nowrap;
+    }
+
+    /* scale ruler ------------------------------------------------------- */
+    #scale-ruler {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 178px;
+      min-height: 82px;
+      padding: 10px 12px 11px;
+      background: rgba(250,247,239,.78);
+      border: 1px solid rgba(50,47,40,.14);
+      backdrop-filter: blur(4px);
+      -webkit-backdrop-filter: blur(4px);
+      color: rgba(40,37,32,.84);
+      opacity: .78;
+      pointer-events: auto;
+      cursor: grab;
+      user-select: none;
+      z-index: 3;
+    }
+    #scale-ruler.dragging { cursor: grabbing; }
+    #scale-ruler.is-hidden { display: none; }
+    #scale-ruler:hover { opacity: .92; }
+    #scale-ruler-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 8px;
+      font-size: 10px;
+      line-height: 1.2;
+      letter-spacing: .02em;
+    }
+    #scale-ruler-close {
+      pointer-events: auto;
+      appearance: none;
+      border: 0;
+      background: transparent;
+      padding: 0;
+      color: inherit;
+      font: inherit;
+      cursor: pointer;
+      opacity: .58;
+    }
+    #scale-ruler-close:hover { opacity: 1; }
+    #scale-ruler-caption {
+      margin-top: 7px;
+      font-size: 9px;
+      line-height: 1.35;
+      opacity: .68;
+    }
+    .sound-scale-track {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 6px;
+      align-items: end;
+    }
+    .sound-scale-item {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+    .sound-scale-dot {
+      display: block;
+      border-radius: 50%;
+      background: rgba(40,37,32,.88);
+      box-shadow: 0 0 2px rgba(0,0,0,.12);
+    }
+    .sound-scale-label {
+      font-size: 9px;
+      line-height: 1.1;
+      white-space: nowrap;
+      opacity: .76;
+    }
+
+    /* utility UI -------------------------------------------------------- */
     #export-hotspot {
-      position: fixed; z-index: 12; right: 0; bottom: 0;
-      width: 100px; height: 94px; padding: 0; border: 0;
-      background: transparent; opacity: 0; cursor: pointer;
+      position: fixed;
+      z-index: 12;
+      right: 0;
+      bottom: 0;
+      width: 100px;
+      height: 94px;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      opacity: 0;
+      cursor: pointer;
     }
     #export-tools {
-      position: fixed; right: max(12px, env(safe-area-inset-right));
-      bottom: max(12px, env(safe-area-inset-bottom)); z-index: 13;
-      display: flex; align-items: center; gap: 5px; padding: 6px;
-      background: rgba(250,247,239,.95);
-      border: 1px solid rgba(50,47,40,.18);
+      position: fixed;
+      right: max(12px, env(safe-area-inset-right));
+      bottom: max(12px, env(safe-area-inset-bottom));
+      z-index: 13;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      padding: 6px;
+      background: var(--ui-paper);
+      border: 1px solid var(--ui-line);
       box-shadow: 0 2px 12px rgba(0,0,0,.055);
-      color: #333;
-      opacity: 0; visibility: hidden; transform: translateY(5px);
+      color: var(--ui-text);
+      opacity: 0;
+      visibility: hidden;
+      transform: translateY(5px);
       pointer-events: none;
       transition: opacity .18s, transform .18s, visibility .18s;
     }
     #export-hotspot:hover + #export-tools,
     #export-hotspot:focus-visible + #export-tools,
-    #export-tools:hover, #export-tools:focus-within, #export-tools.is-open {
-      visibility: visible; opacity: 1; transform: none; pointer-events: auto;
+    #export-tools:hover,
+    #export-tools:focus-within,
+    #export-tools.is-open {
+      visibility: visible;
+      opacity: 1;
+      transform: none;
+      pointer-events: auto;
+    }
+    #export-tools button,
+    #map-lab button,
+    #map-lab input,
+    #map-lab select {
+      font: 400 10px/1.3 "IBM Plex Mono", ui-monospace, monospace;
     }
     #export-tools button {
-      font: 400 10px/1.3 "IBM Plex Mono", ui-monospace, monospace;
-      appearance: none; border: 0; border-radius: 0; color: inherit;
-      padding: 7px 9px; background: transparent; cursor: pointer;
+      appearance: none;
+      border: 0;
+      border-radius: 0;
+      color: inherit;
+      padding: 7px 9px;
+      background: transparent;
+      cursor: pointer;
       white-space: nowrap;
     }
-    #export-tools button:hover, #export-tools button:focus-visible {
-      background: rgba(60,55,45,.09);
+    #export-tools button:hover,
+    #export-tools button:focus-visible {
+      background: var(--ui-soft);
     }
     #export-tools button:disabled { opacity: .42; cursor: progress; }
-    #export-tools .divider { width: 1px; height: 15px; background: rgba(50,47,40,.15); }
-    #export-tools .hint { font: 9px/1.2 ui-monospace, monospace; opacity: .6; padding: 0 5px; white-space: nowrap; }
+    #export-tools .divider {
+      width: 1px;
+      height: 15px;
+      background: rgba(50,47,40,.15);
+    }
+    #export-tools .hint {
+      font: 9px/1.2 ui-monospace, monospace;
+      opacity: .6;
+      padding: 0 5px;
+      white-space: nowrap;
+    }
     #export-tools .close { font-size: 16px; line-height: 10px; padding: 7px 6px; }
+
+    #map-lab {
+      position: fixed;
+      left: max(12px, env(safe-area-inset-left));
+      top: max(12px, env(safe-area-inset-top));
+      width: min(330px, calc(100vw - 24px));
+      max-height: calc(100dvh - 24px);
+      overflow: auto;
+      z-index: 14;
+      padding: 12px 12px 14px;
+      background: rgba(250,247,239,.93);
+      border: 1px solid rgba(50,47,40,.16);
+      box-shadow: 0 4px 20px rgba(0,0,0,.05);
+      display: none;
+    }
+    #map-lab.is-open { display: block; }
+    #map-lab-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 11px;
+    }
+    #map-lab-title {
+      font-size: 11px;
+      letter-spacing: .02em;
+      opacity: .84;
+    }
+    .lab-close,
+    .lab-reset {
+      appearance: none;
+      border: 1px solid rgba(50,47,40,.1);
+      background: rgba(255,255,251,.7);
+      color: inherit;
+      padding: 4px 7px;
+      cursor: pointer;
+    }
+    .lab-grid {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 8px 10px;
+      align-items: center;
+    }
+    .lab-grid label {
+      font-size: 10px;
+      line-height: 1.25;
+      opacity: .78;
+    }
+    .lab-grid output {
+      min-width: 52px;
+      text-align: right;
+      font-size: 10px;
+      opacity: .8;
+    }
+    .lab-grid input[type="range"] {
+      width: 100%;
+      margin: 0;
+      grid-column: 1 / span 2;
+      accent-color: rgba(48,43,37,.8);
+    }
+    .lab-grid .checkbox-row,
+    .lab-grid .number-row,
+    .lab-grid .button-row {
+      grid-column: 1 / span 2;
+    }
+    .checkbox-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding-top: 4px;
+    }
+    .checkbox-row label {
+      flex: 1;
+    }
+    .checkbox-row input[type="checkbox"] {
+      margin: 0;
+      accent-color: rgba(48,43,37,.8);
+    }
+    .number-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding-top: 4px;
+    }
+    .number-row input[type="number"] {
+      width: 72px;
+      padding: 4px 6px;
+      border: 1px solid rgba(50,47,40,.14);
+      background: rgba(255,255,251,.75);
+      color: inherit;
+    }
+    .button-row {
+      display: flex;
+      gap: 8px;
+      padding-top: 8px;
+    }
+    .button-row button {
+      appearance: none;
+      border: 1px solid rgba(50,47,40,.12);
+      background: rgba(255,255,251,.72);
+      color: inherit;
+      padding: 6px 8px;
+      cursor: pointer;
+      flex: 1;
+    }
+
     #status {
-      position: fixed; z-index: 15; left: 50%;
+      position: fixed;
+      z-index: 15;
+      left: 50%;
       bottom: max(18px, env(safe-area-inset-bottom));
       transform: translateX(-50%);
-      max-width: calc(100vw - 32px); padding: 8px 12px;
+      max-width: calc(100vw - 32px);
+      padding: 8px 12px;
       background: rgba(250,247,239,.96);
-      color: #333; font: 11px/1.5 ui-monospace, monospace;
-      text-align: center; pointer-events: none;
+      color: #333;
+      font: 11px/1.5 ui-monospace, monospace;
+      text-align: center;
+      pointer-events: none;
       visibility: hidden;
     }
     #status:not(:empty) { visibility: visible; }
-    @media (max-width: 680px) { #export-tools .hint { display: none; } }
-    @media (prefers-reduced-motion: reduce) { #export-tools { transition: none; } }
+    @media (max-width: 760px) {
+      #export-tools .hint { display: none; }
+      #map-lab { width: min(92vw, 340px); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #export-tools { transition: none; }
+      #scale-ruler { transition: none; }
+    }
   </style>
 </head>
 <body>
   <main id="pure-map" aria-label="墟域图：纯净地图">
     <div id="map" aria-label="可拖动、缩放的墟域图地图"></div>
+    <div id="overlay-layer" aria-hidden="false">
+      <div id="print-frame">
+        <div id="print-outer"></div>
+        <div id="print-trim"></div>
+        <div id="print-safe"></div>
+        <div id="print-fold"></div>
+        <div id="print-meta">A4 unfolded spread · A5 book · bleed 7mm</div>
+      </div>
+      <section id="scale-ruler" aria-label="声程标尺" tabindex="0">
+        <div id="scale-ruler-header">
+          <span>声程标尺</span>
+          <button id="scale-ruler-close" type="button" aria-label="隐藏声程标尺">×</button>
+        </div>
+        <div class="sound-scale-track" id="sound-scale-track"></div>
+        <div id="scale-ruler-caption">以空气中声音传播所需时间标定。仅作感知尺度，不作为可直接目测换算的长度。</div>
+      </section>
+    </div>
   </main>
 
   <button id="export-hotspot" type="button" aria-label="显示地图导出按钮" title="地图截图"></button>
@@ -109,10 +443,49 @@
     <button type="button" data-view="fit" title="完整地图">适配</button>
     <button type="button" data-view="in" title="放大">＋</button>
     <span class="divider" aria-hidden="true"></span>
+    <button type="button" id="toggle-lab" title="打开调校面板">调校</button>
     <button type="button" data-export-width="4000">4K 截图</button>
     <button type="button" data-export-width="8000">8K 截图</button>
     <button type="button" class="close" title="隐藏">×</button>
   </nav>
+
+  <aside id="map-lab" aria-label="地图调校面板">
+    <div id="map-lab-header">
+      <div id="map-lab-title">Map Lab · live tuning</div>
+      <div style="display:flex; gap:8px;">
+        <button class="lab-reset" type="button" id="lab-reset">重置</button>
+        <button class="lab-close" type="button" id="lab-close">关闭</button>
+      </div>
+    </div>
+    <div class="lab-grid">
+      <label for="marker-scale">marker size</label><output id="marker-scale-out">1.00×</output>
+      <input id="marker-scale" type="range" min="0.4" max="4" step="0.01" value="1">
+
+      <label for="blur-scale">blur</label><output id="blur-scale-out">100%</output>
+      <input id="blur-scale" type="range" min="0" max="2.4" step="0.01" value="1">
+
+      <label for="exposure-scale">exposure</label><output id="exposure-scale-out">100%</output>
+      <input id="exposure-scale" type="range" min="0.4" max="1.9" step="0.01" value="1">
+
+      <label for="contrast-scale">contrast</label><output id="contrast-scale-out">100%</output>
+      <input id="contrast-scale" type="range" min="0.3" max="2.3" step="0.01" value="1">
+
+      <label for="sepia-scale">sepia</label><output id="sepia-scale-out">100%</output>
+      <input id="sepia-scale" type="range" min="0" max="2" step="0.01" value="1">
+
+      <label for="opacity-scale">membrane opacity</label><output id="opacity-scale-out">100%</output>
+      <input id="opacity-scale" type="range" min="0.15" max="1.35" step="0.01" value="1">
+
+      <div class="checkbox-row"><label for="frame-visible">show A4 / A5 print frame</label><input id="frame-visible" type="checkbox" checked></div>
+      <div class="checkbox-row"><label for="ruler-visible">show sound-travel ruler</label><input id="ruler-visible" type="checkbox" checked></div>
+      <div class="number-row"><label for="bleed-mm">bleed</label><input id="bleed-mm" type="number" min="0" max="20" step="0.5" value="7"></div>
+      <div class="button-row">
+        <button type="button" id="center-ruler">标尺回到右下</button>
+        <button type="button" id="center-frame">框线重新居中</button>
+      </div>
+    </div>
+  </aside>
+
   <div id="status" role="status" aria-live="polite"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -121,317 +494,693 @@
   (() => {
     "use strict";
     const WIDTH = 4000, HEIGHT = 3000;
-    const bounds = [[0, 0], [HEIGHT, WIDTH]];
+    const TRIM_MM = { w: 297, h: 210 }; // unfolded A4 spread, landscape
+    const SAFE_INSET_MM = 10;
     const MAP_URL = "assets/ruin-map.svg";
-    const geoScale = 1.0, worldScale = 1.0, offsetX = 0, offsetY = 0;
-    const stage = document.getElementById("pure-map");
-    const status = document.getElementById("status");
-    const hotspot = document.getElementById("export-hotspot");
-    const tools = document.getElementById("export-tools");
-    const exportButtons = [...tools.querySelectorAll("[data-export-width]")];
-    const sites = Array.isArray(window.sites) ? window.sites.filter(s =>
-      Number.isFinite(Number(s.lat)) && Number.isFinite(Number(s.lng))) : [];
+    const SOUND_SCALE = [
+      { seconds: 0.05, diameter: 5 },
+      { seconds: 0.15, diameter: 10 },
+      { seconds: 0.50, diameter: 16 },
+      { seconds: 1.50, diameter: 24 }
+    ];
     const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
     const mix = (a, b, t) => a + (b - a) * t;
-    const isSafari = /Safari/i.test(navigator.userAgent) &&
-      !/(?:Chrome|Chromium|CriOS|FxiOS|Edg|OPR|DuckDuckGo)/i.test(navigator.userAgent);
-    let exporting = false, statusTimer = null;
+    const round = (value, digits = 2) => Number(value.toFixed(digits));
 
-    function showStatus(message, autoDismiss = false) {
-      if (statusTimer) clearTimeout(statusTimer);
-      status.textContent = message;
-      if (autoDismiss) statusTimer = setTimeout(() => { status.textContent = ""; }, 5000);
+    const stage = document.getElementById("pure-map");
+    const overlayLayer = document.getElementById("overlay-layer");
+    const printFrame = document.getElementById("print-frame");
+    const printOuter = document.getElementById("print-outer");
+    const printTrim = document.getElementById("print-trim");
+    const printSafe = document.getElementById("print-safe");
+    const printFold = document.getElementById("print-fold");
+    const printMeta = document.getElementById("print-meta");
+    const ruler = document.getElementById("scale-ruler");
+    const rulerClose = document.getElementById("scale-ruler-close");
+    const scaleTrack = document.getElementById("sound-scale-track");
+    const exportHotspot = document.getElementById("export-hotspot");
+    const exportTools = document.getElementById("export-tools");
+    const toggleLabButton = document.getElementById("toggle-lab");
+    const mapLab = document.getElementById("map-lab");
+    const labClose = document.getElementById("lab-close");
+    const labReset = document.getElementById("lab-reset");
+    const status = document.getElementById("status");
+    const exportButtons = [...exportTools.querySelectorAll("[data-export-width]")];
+
+    const tuningInputs = {
+      markerScale: document.getElementById("marker-scale"),
+      blurScale: document.getElementById("blur-scale"),
+      exposureScale: document.getElementById("exposure-scale"),
+      contrastScale: document.getElementById("contrast-scale"),
+      sepiaScale: document.getElementById("sepia-scale"),
+      opacityScale: document.getElementById("opacity-scale"),
+      frameVisible: document.getElementById("frame-visible"),
+      rulerVisible: document.getElementById("ruler-visible"),
+      bleedMm: document.getElementById("bleed-mm")
+    };
+    const tuningOutputs = {
+      markerScale: document.getElementById("marker-scale-out"),
+      blurScale: document.getElementById("blur-scale-out"),
+      exposureScale: document.getElementById("exposure-scale-out"),
+      contrastScale: document.getElementById("contrast-scale-out"),
+      sepiaScale: document.getElementById("sepia-scale-out"),
+      opacityScale: document.getElementById("opacity-scale-out")
+    };
+
+    const state = {
+      exporting: false,
+      tone: 22,
+      settings: {
+        markerScale: 1,
+        blurScale: 1,
+        exposureScale: 1,
+        contrastScale: 1,
+        sepiaScale: 1,
+        opacityScale: 1,
+        frameVisible: true,
+        rulerVisible: true,
+        bleedMm: 7
+      },
+      ruler: {
+        x: 0,
+        y: 0,
+        dragging: false,
+        dragId: null,
+        lastX: 0,
+        lastY: 0,
+        initialized: false
+      },
+      frameRect: null,
+      statusTimer: null
+    };
+
+    try {
+      const savedTone = localStorage.getItem("ruin-reader-tone");
+      if (savedTone !== null && savedTone !== "" && Number.isFinite(Number(savedTone))) {
+        state.tone = clamp(Number(savedTone), 0, 100);
+      }
+    } catch (_) {}
+
+    function setStatus(message, autoDismiss = false) {
+      if (state.statusTimer) clearTimeout(state.statusTimer);
+      status.textContent = message || "";
+      if (message && autoDismiss) {
+        state.statusTimer = setTimeout(() => { status.textContent = ""; }, 4200);
+      }
     }
 
-    // -------------------------------------------------------------------
-    // Production atlas: copy the Leaflet CRS.Simple + imageOverlay approach
-    // from script.js (rather than CSS-scaling a standalone <img>).
-    // -------------------------------------------------------------------
-    if (!window.L) {
-      showStatus("Leaflet 加载失败，请刷新页面");
-      return;
+    function renderSoundScale() {
+      scaleTrack.innerHTML = "";
+      SOUND_SCALE.forEach(item => {
+        const wrap = document.createElement("div");
+        wrap.className = "sound-scale-item";
+        const dot = document.createElement("span");
+        dot.className = "sound-scale-dot";
+        dot.style.width = item.diameter + "px";
+        dot.style.height = item.diameter + "px";
+        const label = document.createElement("span");
+        label.className = "sound-scale-label";
+        label.textContent = item.seconds.toFixed(item.seconds < 0.1 ? 2 : item.seconds < 1 ? 2 : 1) + "s";
+        wrap.appendChild(dot);
+        wrap.appendChild(label);
+        scaleTrack.appendChild(wrap);
+      });
+    }
+    renderSoundScale();
+
+    function openLab(force) {
+      const next = typeof force === "boolean" ? force : !mapLab.classList.contains("is-open");
+      mapLab.classList.toggle("is-open", next);
     }
 
-    const lite = matchMedia("(max-width: 680px)").matches;
-    const map = L.map("map", {
-      crs: L.CRS.Simple,
-      // Keep the production max zoom, but let narrow screens fit all 4000px.
-      minZoom: Math.min(-1.8, Math.log2(Math.min(
-        Math.max(1,stage.clientWidth) / WIDTH,
-        Math.max(1,stage.clientHeight) / HEIGHT
-      )) - .2), maxZoom: 8,
-      zoomControl: false, attributionControl: false,
-      inertia: !lite,
-      zoomAnimation: !lite, fadeAnimation: !lite, markerZoomAnimation: !lite,
-      zoomSnap: .1, zoomDelta: .25, wheelPxPerZoomLevel: 120,
-      keyboard: false, doubleClickZoom: true
-    });
-
-    // Same geographic mapping as script.js / geoToSVG(). Coordinates are
-    // kept in Leaflet y-up CRS.Simple, not CSS's y-down layout.
-    function geoToSVG(lat, lng) {
-      let shiftedLng = lng + 180;
-      if (shiftedLng > 180) shiftedLng -= 360;
-      let x = ((shiftedLng + 180) / 360 - .5) * geoScale + .5;
-      let y = ((lat + 90) / 180 - .5) * geoScale + .5;
-      x = (x - .5) * worldScale + .5 + offsetX;
-      y = (y - .5) * worldScale + .5 + offsetY;
-      return [clamp(y,0,1) * HEIGHT, clamp(x,0,1) * WIDTH];
+    function resetSettings() {
+      const defaults = {
+        markerScale: 1,
+        blurScale: 1,
+        exposureScale: 1,
+        contrastScale: 1,
+        sepiaScale: 1,
+        opacityScale: 1,
+        frameVisible: true,
+        rulerVisible: true,
+        bleedMm: 7
+      };
+      Object.assign(state.settings, defaults);
+      tuningInputs.markerScale.value = defaults.markerScale;
+      tuningInputs.blurScale.value = defaults.blurScale;
+      tuningInputs.exposureScale.value = defaults.exposureScale;
+      tuningInputs.contrastScale.value = defaults.contrastScale;
+      tuningInputs.sepiaScale.value = defaults.sepiaScale;
+      tuningInputs.opacityScale.value = defaults.opacityScale;
+      tuningInputs.frameVisible.checked = defaults.frameVisible;
+      tuningInputs.rulerVisible.checked = defaults.rulerVisible;
+      tuningInputs.bleedMm.value = defaults.bleedMm;
+      applyTuning();
     }
 
-    const copyOffsets = [-1, 0, 1];
-    map.createPane("ruinWorldPane");
-    const worldPane = map.getPane("ruinWorldPane");
-    worldPane.style.zIndex = "400";
-    worldPane.style.pointerEvents = "none";
-    const overlays = copyOffsets.map(n =>
-      L.imageOverlay(MAP_URL, [[0,n*WIDTH],[HEIGHT,(n+1)*WIDTH]],
-        { pane:"ruinWorldPane", interactive:false })
-    );
+    function syncTuningUI() {
+      tuningOutputs.markerScale.textContent = round(state.settings.markerScale, 2) + "×";
+      tuningOutputs.blurScale.textContent = Math.round(state.settings.blurScale * 100) + "%";
+      tuningOutputs.exposureScale.textContent = Math.round(state.settings.exposureScale * 100) + "%";
+      tuningOutputs.contrastScale.textContent = Math.round(state.settings.contrastScale * 100) + "%";
+      tuningOutputs.sepiaScale.textContent = Math.round(state.settings.sepiaScale * 100) + "%";
+      tuningOutputs.opacityScale.textContent = Math.round(state.settings.opacityScale * 100) + "%";
+    }
 
-    // The source atlas draws native Leaflet divIcon markers above the image.
-    function createIcon(type) {
-      const record = type === "record";
-      const iconSize = record ? 5 : 9;
-      return L.divIcon({
-        className: record ? "ruin-marker ruin-marker-record" : "ruin-marker",
-        html: '<div class="' + (record ? "record-dot" : "garden-dot") + '"></div>',
-        iconSize: [iconSize, iconSize],
-        iconAnchor: [iconSize / 2, iconSize / 2]
+    function placeRulerBottomRight() {
+      const stageRect = stage.getBoundingClientRect();
+      state.ruler.x = stageRect.width - 196;
+      state.ruler.y = stageRect.height - 118;
+      state.ruler.initialized = true;
+      updateRulerPosition();
+    }
+
+    function updateRulerPosition() {
+      if (!state.ruler.initialized) placeRulerBottomRight();
+      ruler.style.transform = "translate(" + state.ruler.x + "px, " + state.ruler.y + "px)";
+    }
+
+    function setRulerVisible(visible) {
+      state.settings.rulerVisible = !!visible;
+      tuningInputs.rulerVisible.checked = !!visible;
+      ruler.classList.toggle("is-hidden", !visible);
+    }
+
+    function updatePrintFrame() {
+      const show = !!state.settings.frameVisible;
+      printFrame.classList.toggle("is-hidden", !show);
+      if (!show) return;
+
+      const bleed = Math.max(0, Number(state.settings.bleedMm) || 0);
+      const outerWmm = TRIM_MM.w + bleed * 2;
+      const outerHmm = TRIM_MM.h + bleed * 2;
+      const stageRect = stage.getBoundingClientRect();
+      const margin = 26;
+      const maxW = Math.max(40, stageRect.width - margin * 2);
+      const maxH = Math.max(40, stageRect.height - margin * 2);
+      const aspect = outerWmm / outerHmm;
+      let outerW = maxW;
+      let outerH = outerW / aspect;
+      if (outerH > maxH) {
+        outerH = maxH;
+        outerW = outerH * aspect;
+      }
+      const outerX = (stageRect.width - outerW) / 2;
+      const outerY = (stageRect.height - outerH) / 2;
+
+      const trimInsetX = outerW * (bleed / outerWmm);
+      const trimInsetY = outerH * (bleed / outerHmm);
+      const trimX = outerX + trimInsetX;
+      const trimY = outerY + trimInsetY;
+      const trimW = outerW - trimInsetX * 2;
+      const trimH = outerH - trimInsetY * 2;
+      const safeScaleW = trimW / TRIM_MM.w;
+      const safeScaleH = trimH / TRIM_MM.h;
+      const safeInsetX = SAFE_INSET_MM * safeScaleW;
+      const safeInsetY = SAFE_INSET_MM * safeScaleH;
+      const safeX = trimX + safeInsetX;
+      const safeY = trimY + safeInsetY;
+      const safeW = Math.max(0, trimW - safeInsetX * 2);
+      const safeH = Math.max(0, trimH - safeInsetY * 2);
+      const foldX = trimX + trimW / 2;
+
+      Object.assign(printOuter.style, {
+        left: outerX + "px", top: outerY + "px", width: outerW + "px", height: outerH + "px"
+      });
+      Object.assign(printTrim.style, {
+        left: trimX + "px", top: trimY + "px", width: trimW + "px", height: trimH + "px"
+      });
+      Object.assign(printSafe.style, {
+        left: safeX + "px", top: safeY + "px", width: safeW + "px", height: safeH + "px"
+      });
+      Object.assign(printFold.style, {
+        left: foldX + "px", top: trimY + "px", height: trimH + "px"
+      });
+      printMeta.textContent = "A4 spread · fold → A5 book · bleed " + bleed + "mm";
+      Object.assign(printMeta.style, {
+        left: outerX + "px", top: outerY + "px"
+      });
+
+      state.frameRect = {
+        outerX, outerY, outerW, outerH,
+        trimX, trimY, trimW, trimH,
+        safeX, safeY, safeW, safeH,
+        foldX,
+        bleed
+      };
+    }
+
+    function applyTuning() {
+      document.documentElement.style.setProperty("--marker-scale", String(state.settings.markerScale));
+      syncTuningUI();
+      setRulerVisible(state.settings.rulerVisible);
+      updatePrintFrame();
+      updateMarkerOpacity();
+      applyMembraneFinalEffect();
+    }
+
+    function bindTuningInputs() {
+      tuningInputs.markerScale.addEventListener("input", () => {
+        state.settings.markerScale = Number(tuningInputs.markerScale.value);
+        applyTuning();
+      });
+      tuningInputs.blurScale.addEventListener("input", () => {
+        state.settings.blurScale = Number(tuningInputs.blurScale.value);
+        applyTuning();
+      });
+      tuningInputs.exposureScale.addEventListener("input", () => {
+        state.settings.exposureScale = Number(tuningInputs.exposureScale.value);
+        applyTuning();
+      });
+      tuningInputs.contrastScale.addEventListener("input", () => {
+        state.settings.contrastScale = Number(tuningInputs.contrastScale.value);
+        applyTuning();
+      });
+      tuningInputs.sepiaScale.addEventListener("input", () => {
+        state.settings.sepiaScale = Number(tuningInputs.sepiaScale.value);
+        applyTuning();
+      });
+      tuningInputs.opacityScale.addEventListener("input", () => {
+        state.settings.opacityScale = Number(tuningInputs.opacityScale.value);
+        applyTuning();
+      });
+      tuningInputs.frameVisible.addEventListener("change", () => {
+        state.settings.frameVisible = tuningInputs.frameVisible.checked;
+        applyTuning();
+      });
+      tuningInputs.rulerVisible.addEventListener("change", () => {
+        state.settings.rulerVisible = tuningInputs.rulerVisible.checked;
+        applyTuning();
+      });
+      tuningInputs.bleedMm.addEventListener("input", () => {
+        state.settings.bleedMm = clamp(Number(tuningInputs.bleedMm.value) || 0, 0, 20);
+        applyTuning();
+      });
+      document.getElementById("center-ruler").addEventListener("click", placeRulerBottomRight);
+      document.getElementById("center-frame").addEventListener("click", updatePrintFrame);
+      toggleLabButton.addEventListener("click", () => openLab());
+      labClose.addEventListener("click", () => openLab(false));
+      labReset.addEventListener("click", resetSettings);
+      rulerClose.addEventListener("click", (event) => {
+        event.stopPropagation();
+        setRulerVisible(false);
       });
     }
 
+    bindTuningInputs();
+    syncTuningUI();
+
+    // Leaflet map --------------------------------------------------------
+    if (!window.L) {
+      setStatus("Leaflet 加载失败，请刷新页面");
+      return;
+    }
+    const isSafari = /Safari/i.test(navigator.userAgent) &&
+      !/(?:Chrome|Chromium|CriOS|FxiOS|Edg|OPR|DuckDuckGo)/i.test(navigator.userAgent);
+    const mobileLite = matchMedia("(max-width: 680px)").matches;
+    const fitMinZoom = Math.min(
+      -1.8,
+      Math.log2(Math.min(
+        Math.max(1, stage.clientWidth) / WIDTH,
+        Math.max(1, stage.clientHeight) / HEIGHT
+      )) - 0.2
+    );
+    const map = L.map("map", {
+      crs: L.CRS.Simple,
+      minZoom: fitMinZoom,
+      maxZoom: 8,
+      zoomControl: false,
+      attributionControl: false,
+      inertia: !mobileLite,
+      zoomAnimation: !mobileLite,
+      fadeAnimation: !mobileLite,
+      markerZoomAnimation: !mobileLite,
+      zoomSnap: 0.1,
+      zoomDelta: 0.25,
+      wheelPxPerZoomLevel: 120,
+      keyboard: false,
+      doubleClickZoom: true
+    });
+
+    const bounds = [[0, 0], [HEIGHT, WIDTH]];
+    const geoScale = 1.0, worldScale = 1.0, offsetX = 0, offsetY = 0;
+    const copyOffsets = [-1, 0, 1];
+    let seamSyncRaf = 0;
+    let worldRecenterGuard = false;
+    let membraneEffectRaf = null;
+    let lastMembraneInteractiveZoom = Number.NaN;
+    let lastMembraneInteractivePaint = 0;
+
+    function geoToSVG(lat, lng) {
+      let shiftedLng = lng + 180;
+      if (shiftedLng > 180) shiftedLng -= 360;
+      let x = ((shiftedLng + 180) / 360 - 0.5) * geoScale + 0.5;
+      let y = ((lat + 90) / 180 - 0.5) * geoScale + 0.5;
+      x = (x - 0.5) * worldScale + 0.5 + offsetX;
+      y = (y - 0.5) * worldScale + 0.5 + offsetY;
+      x = Math.max(0, Math.min(1, x));
+      y = Math.max(0, Math.min(1, y));
+      return [y * HEIGHT, x * WIDTH];
+    }
+
+    map.createPane("ruinWorldPane");
+    const ruinWorldPane = map.getPane("ruinWorldPane");
+    ruinWorldPane.style.zIndex = "400";
+    ruinWorldPane.style.pointerEvents = "none";
+
+    const worldOverlays = copyOffsets.map(copyOffset =>
+      L.imageOverlay(
+        MAP_URL,
+        [[0, copyOffset * WIDTH], [HEIGHT, copyOffset * WIDTH + WIDTH]],
+        { pane: "ruinWorldPane", interactive: false }
+      )
+    );
+
+    function createIcon(type = "garden") {
+      const record = type === "record";
+      const size = record ? 5 : 9;
+      return L.divIcon({
+        className: record ? "ruin-marker ruin-marker-record" : "ruin-marker",
+        html: '<div class="' + (record ? 'record-dot' : 'garden-dot') + '"></div>',
+        iconSize: [size, size],
+        iconAnchor: [size / 2, size / 2]
+      });
+    }
+
+    const sites = Array.isArray(window.sites) ? window.sites.filter(site =>
+      Number.isFinite(Number(site.lat)) && Number.isFinite(Number(site.lng))) : [];
     const siteEntries = sites.map(site => ({
       site,
       base: geoToSVG(Number(site.lat), Number(site.lng)),
       icon: createIcon(site.type)
     }));
 
-    // Only mount side copies when the viewport actually crosses a seam.
-    // The original archive uses the same three possible copy offsets.
-    const mounted = new Set();
-    const markersByOffset = new Map();
-    function setCopyVisible(offset, visible) {
-      if (visible === mounted.has(offset)) return;
-      const index = offset + 1;
-      if (visible) {
-        overlays[index].addTo(map);
-        const markers = siteEntries.map(entry =>
-          L.marker([entry.base[0], entry.base[1] + offset * WIDTH],
-            { icon: entry.icon, interactive: false, keyboard: false }).addTo(map)
-        );
-        markersByOffset.set(offset, markers);
-        mounted.add(offset);
-      } else {
-        markersByOffset.get(offset)?.forEach(marker => map.removeLayer(marker));
-        markersByOffset.delete(offset);
-        map.removeLayer(overlays[index]);
-        mounted.delete(offset);
-      }
+    const activeWrappedWorldCopies = new Set();
+    const markerCopiesByOffset = new Map();
+
+    function addMapLayerOnce(layer) {
+      if (!layer) return;
+      try { if (!map.hasLayer(layer)) layer.addTo(map); } catch (_) { try { layer.addTo(map); } catch (_) {} }
+    }
+    function removeMapLayerOnce(layer) {
+      if (!layer) return;
+      try { if (map.hasLayer(layer)) map.removeLayer(layer); } catch (_) {}
     }
 
-    let syncRaf = 0;
-    function synchronizeCopies(allowUnload = true) {
-      if (!map._loaded) return;
-      const current = map.getBounds();
-      const west = current.getWest(), east = current.getEast();
-      for (const offset of [-1, 1]) {
-        const start = offset * WIDTH, end = start + WIDTH;
-        const necessary = west <= end && east >= start;
-        if (necessary) setCopyVisible(offset, true);
-        else if (allowUnload) setCopyVisible(offset, false);
-      }
-      // Safari can receive a newly mounted image after its filter is set.
-      if (isSafari) applyMembraneState(map.getZoom(), false);
+    function mountSiteMarkerCopiesByOffset(offsets) {
+      offsets.forEach(offset => {
+        if (markerCopiesByOffset.has(offset)) return;
+        const copies = siteEntries.map(entry => L.marker(
+          [entry.base[0], entry.base[1] + offset * WIDTH],
+          { icon: entry.icon, interactive: false, keyboard: false }
+        ).addTo(map));
+        markerCopiesByOffset.set(offset, copies);
+      });
     }
-    function scheduleCopies() {
-      if (syncRaf) return;
-      syncRaf = requestAnimationFrame(() => {
-        syncRaf = 0;
-        synchronizeCopies(false);
+    function unmountSiteMarkerCopiesByOffset(offsets) {
+      offsets.forEach(offset => {
+        const copies = markerCopiesByOffset.get(offset);
+        if (!copies) return;
+        copies.forEach(marker => { try { map.removeLayer(marker); } catch (_) {} });
+        markerCopiesByOffset.delete(offset);
       });
     }
 
-    let recentering = false;
+    function getVisibleWrappedWorldOffsets() {
+      const view = map.getBounds();
+      const west = Number(view.getWest());
+      const east = Number(view.getEast());
+      if (!Number.isFinite(west) || !Number.isFinite(east)) return [];
+      const needed = [];
+      if (west <= 0 && east >= -WIDTH) needed.push(-1);
+      if (east >= WIDTH && west <= WIDTH * 2) needed.push(1);
+      return needed;
+    }
+
+    function setWrappedWorldCopyActive(copyOffset, active) {
+      const index = copyOffset === -1 ? 0 : copyOffset === 1 ? 2 : 1;
+      const layer = worldOverlays[index];
+      if (active) {
+        if (activeWrappedWorldCopies.has(copyOffset)) return;
+        activeWrappedWorldCopies.add(copyOffset);
+        addMapLayerOnce(layer);
+        mountSiteMarkerCopiesByOffset([copyOffset]);
+        return;
+      }
+      if (!activeWrappedWorldCopies.has(copyOffset)) return;
+      activeWrappedWorldCopies.delete(copyOffset);
+      removeMapLayerOnce(layer);
+      unmountSiteMarkerCopiesByOffset([copyOffset]);
+    }
+
+    function syncVisibleWrappedWorldCopies({ allowUnload = true } = {}) {
+      const needed = new Set(getVisibleWrappedWorldOffsets());
+      [-1, 1].forEach(offset => {
+        if (needed.has(offset)) setWrappedWorldCopyActive(offset, true);
+        else if (allowUnload) setWrappedWorldCopyActive(offset, false);
+      });
+      if (isSafari) applyMembraneFinalEffect();
+    }
+
+    function scheduleVisibleWrappedWorldCopies() {
+      if (seamSyncRaf) return;
+      seamSyncRaf = requestAnimationFrame(() => {
+        seamSyncRaf = 0;
+        syncVisibleWrappedWorldCopies({ allowUnload: false });
+      });
+    }
+
     function normalizeWorldPosition() {
-      if (recentering) return;
+      if (worldRecenterGuard) return;
       const center = map.getCenter();
-      let x = center.lng, y = center.lat;
-      while (x < -WIDTH * .5) x += WIDTH;
-      while (x > WIDTH * 1.5) x -= WIDTH;
-      y = clamp(y, -WIDTH / 8, HEIGHT + WIDTH / 8);
-      if (Math.abs(x - center.lng) < .001 && Math.abs(y - center.lat) < .001) return;
-      recentering = true;
-      map.setView([y, x], map.getZoom(), { animate: false });
-      requestAnimationFrame(() => { recentering = false; });
+      let nextX = center.lng;
+      let nextY = center.lat;
+      while (nextX < -WIDTH * 0.5) nextX += WIDTH;
+      while (nextX > WIDTH * 1.5) nextX -= WIDTH;
+      nextY = Math.max(-WIDTH / 8, Math.min(HEIGHT + WIDTH / 8, nextY));
+      if (Math.abs(nextX - center.lng) < 0.001 && Math.abs(nextY - center.lat) < 0.001) return;
+      worldRecenterGuard = true;
+      map.setView([nextY, nextX], map.getZoom(), { animate: false });
+      requestAnimationFrame(() => { worldRecenterGuard = false; });
     }
 
-    // -------------------------------------------------------------------
-    // Production atlas reader-tone membrane: identical getMembraneState()
-    // equations and Safari image-specific fallback, without archive HUD.
-    // -------------------------------------------------------------------
-    let tone = 22;
-    try {
-      const saved = localStorage.getItem("ruin-reader-tone");
-      if (saved !== null && saved !== "" && Number.isFinite(Number(saved)))
-        tone = clamp(Number(saved), 0, 100);
-    } catch (_) {}
-
-    const paper = [[255,255,251],[235,227,209],[25,26,24]];
-    const ink = [[17,17,17],[57,52,44],[202,199,188]];
-    const shade = [[0,0,0],[58,48,35],[0,0,0]];
-    const warmT = Math.min(1, tone / 45);
-    const nightT = tone <= 45 ? 0 : (tone - 45) / 55;
-    function interpTriplet(three) {
-      const a = tone <= 45 ? three[0] : three[1];
-      const b = tone <= 45 ? three[1] : three[2];
-      const t = tone <= 45 ? tone / 45 : (tone - 45) / 55;
-      return a.map((v,i) => Math.round(mix(v,b[i],t)));
+    function getWarmNightFactors() {
+      const warmT = Math.min(1, state.tone / 45);
+      const nightT = state.tone <= 45 ? 0 : Math.min(1, (state.tone - 45) / 55);
+      return { warmT, nightT };
     }
-    function cssRgb(a) { return "rgb(" + a.join(",") + ")"; }
-    document.documentElement.style.setProperty("--paper", cssRgb(interpTriplet(paper)));
-    document.documentElement.style.setProperty("--marker-ink", cssRgb(interpTriplet(ink)));
-    document.documentElement.style.setProperty("--marker-shadow",
-      "rgba(" + interpTriplet(shade).join(",") + ",.25)");
+
+    function getTonePaletteValue(paper, warm, night) {
+      if (state.tone <= 45) {
+        const t = state.tone / 45;
+        return paper.map((value, index) => Math.round(mix(value, warm[index], t)));
+      }
+      const t = (state.tone - 45) / 55;
+      return warm.map((value, index) => Math.round(mix(value, night[index], t)));
+    }
+
+    function applyTonePalette() {
+      const paper = getTonePaletteValue([255,255,251], [235,227,209], [25,26,24]);
+      const ink = getTonePaletteValue([17,17,17], [57,52,44], [202,199,188]);
+      const shadow = getTonePaletteValue([0,0,0], [58,48,35], [0,0,0]);
+      document.documentElement.style.setProperty("--paper", "rgb(" + paper.join(",") + ")");
+      document.documentElement.style.setProperty("--marker-ink", "rgb(" + ink.join(",") + ")");
+      document.documentElement.style.setProperty("--marker-shadow", "rgba(" + shadow.join(",") + ",.25)");
+    }
+    applyTonePalette();
 
     function getMembraneState(currentZoom = map.getZoom()) {
-      const ratio = currentZoom <= 1 ? 0 : clamp((currentZoom - 1) / 7, 0, 1);
-      const blur = .40 + (ratio * 2.3);
-      const contrast = (1.8 - ratio * .8) * mix(1,.96,warmT) * mix(1,.91,nightT);
-      const brightness = (1.02 + ratio * .7) * mix(1,.92,warmT) * mix(1,.84,nightT);
-      const sepia = mix(mix(.33,.50,warmT),.08,nightT);
-      const nightInvert = mix(0,.88,nightT);
-      const invert = nightInvert + (1 - nightInvert) * ratio * .15;
-      const opacity = (1 - ratio * .45) * mix(1,.94,warmT);
+      const triggerZoom = 1;
+      const maxZoom = 8;
+      const ratio = currentZoom <= triggerZoom
+        ? 0
+        : Math.min(Math.max((currentZoom - triggerZoom) / (maxZoom - triggerZoom), 0), 1);
+      const { warmT, nightT } = getWarmNightFactors();
+      const dynamicBlur = (0.40 + ratio * 2.3) * state.settings.blurScale;
+      const dynamicContrast = (1.8 - ratio * 0.8)
+        * mix(1, 0.96, warmT)
+        * mix(1, 0.91, nightT)
+        * state.settings.contrastScale;
+      const dynamicBrightness = (1.02 + ratio * 0.7)
+        * mix(1, 0.92, warmT)
+        * mix(1, 0.84, nightT)
+        * state.settings.exposureScale;
+      const dynamicSepia = mix(mix(0.33, 0.50, warmT), 0.08, nightT) * state.settings.sepiaScale;
+      const nightInvert = mix(0, 0.88, nightT);
+      const zoomInvert = ratio * 0.15;
+      const dynamicInvert = nightInvert + ((1 - nightInvert) * zoomInvert);
+      const dynamicOpacity = (1 - ratio * 0.45) * mix(1, 0.94, warmT) * state.settings.opacityScale;
       return {
-        blur, contrast, brightness, sepia, invert, opacity,
-        filter: "blur(" + blur.toFixed(3) + "px) " +
-          "contrast(" + contrast.toFixed(3) + ") " +
-          "brightness(" + brightness.toFixed(3) + ") " +
-          "sepia(" + sepia.toFixed(3) + ") " +
-          "invert(" + invert.toFixed(3) + ")",
-        blend: nightT > .12 ? "normal" : (ratio > 0 || tone > 3 ? "multiply" : "normal")
+        opacity: dynamicOpacity,
+        blur: dynamicBlur,
+        contrast: dynamicContrast,
+        brightness: dynamicBrightness,
+        sepia: dynamicSepia,
+        invert: dynamicInvert,
+        filter:
+          "blur(" + dynamicBlur.toFixed(3) + "px) " +
+          "contrast(" + dynamicContrast.toFixed(3) + ") " +
+          "brightness(" + dynamicBrightness.toFixed(3) + ") " +
+          "sepia(" + dynamicSepia.toFixed(3) + ") " +
+          "invert(" + dynamicInvert.toFixed(3) + ")",
+        blend: nightT > 0.12 ? "normal" : ((ratio > 0 || state.tone > 3) ? "multiply" : "normal")
       };
     }
 
-    function paintSafariWorldImages(state) {
-      worldPane.style.filter = "none";
-      worldPane.style.mixBlendMode = "normal";
-      worldPane.style.opacity = "1";
-      worldPane.style.willChange = "";
-      // This differs deliberately from Chromium; it is the production
-      // paintSafariWorldImages() workaround for Safari's blown-out layers.
-      const ratio = clamp((map.getZoom() - 1) / 7, 0, 1);
-      const contrast = Math.min(1.45, (1.8 - ratio * .8) *
-        mix(1,.96,warmT) * mix(1,.91,nightT));
-      const brightness = mix(.96,.83,warmT) * mix(1,.83,nightT);
-      const sepia = mix(mix(.33,.50,warmT),.08,nightT);
-      const invert = mix(0,.88,nightT) * (1 - ratio * .15) + ratio * .15;
-      const filter = "blur(" + (.40 + ratio * 2.3).toFixed(3) + "px) " +
-        "contrast(" + contrast.toFixed(3) + ") " +
-        "brightness(" + brightness.toFixed(3) + ") " +
-        "sepia(" + sepia.toFixed(3) + ") " +
-        "invert(" + invert.toFixed(3) + ")";
-      const blend = nightT > .12 ? "normal" : "multiply";
-      overlays.forEach(layer => {
-        const img = layer.getElement();
+    function paintSafariWorldImages(stateView) {
+      const { warmT, nightT } = getWarmNightFactors();
+      const pane = ruinWorldPane;
+      pane.style.filter = "none";
+      pane.style.mixBlendMode = "normal";
+      pane.style.opacity = "1";
+      pane.style.willChange = "";
+      const zoomRatio = Math.max(0, Math.min(1, (map.getZoom() - 1) / 7));
+      const filter =
+        "blur(" + ((0.40 + zoomRatio * 2.3) * state.settings.blurScale).toFixed(3) + "px) " +
+        "contrast(" + Math.min(1.45,
+          (1.8 - zoomRatio * 0.8) * mix(1, 0.96, warmT) * mix(1, 0.91, nightT) * state.settings.contrastScale
+        ).toFixed(3) + ") " +
+        "brightness(" + (
+          mix(0.96, 0.83, warmT) * mix(1, 0.83, nightT) * state.settings.exposureScale
+        ).toFixed(3) + ") " +
+        "sepia(" + (
+          mix(mix(0.33, 0.50, warmT), 0.08, nightT) * state.settings.sepiaScale
+        ).toFixed(3) + ") " +
+        "invert(" + (
+          mix(0, 0.88, nightT) * (1 - zoomRatio * 0.15) + zoomRatio * 0.15
+        ).toFixed(3) + ")";
+      const blend = nightT > 0.12 ? "normal" : "multiply";
+      worldOverlays.forEach(layer => {
+        const img = layer.getElement && layer.getElement();
         if (!img) return;
-        img.style.filter = filter;
-        img.style.opacity = String(state.opacity);
-        img.style.mixBlendMode = blend;
+        if (img.style.filter !== filter) img.style.filter = filter;
+        if (img.style.mixBlendMode !== blend) img.style.mixBlendMode = blend;
+        const nextOpacity = String(stateView.opacity);
+        if (img.style.opacity !== nextOpacity) img.style.opacity = nextOpacity;
       });
     }
 
     function applyMembraneState(currentZoom = map.getZoom(), interactive = false) {
-      const state = getMembraneState(currentZoom);
+      const el = ruinWorldPane;
+      if (!el) return;
+      const stateView = getMembraneState(currentZoom);
       if (isSafari) {
-        paintSafariWorldImages(state);
+        paintSafariWorldImages(stateView);
         return;
       }
-      worldPane.style.filter = state.filter;
-      worldPane.style.mixBlendMode = interactive ? "normal" : state.blend;
-      worldPane.style.opacity = String(state.opacity);
+      const nextFilter = stateView.filter;
+      if (el.style.filter !== nextFilter) el.style.filter = nextFilter;
+      const nextBlend = interactive ? "normal" : stateView.blend;
+      if (el.style.mixBlendMode !== nextBlend) el.style.mixBlendMode = nextBlend;
+      const nextOpacity = String(stateView.opacity);
+      if (el.style.opacity !== nextOpacity) el.style.opacity = nextOpacity;
     }
 
-    let membraneRaf = 0, lastMembraneZoom = NaN, lastMembranePaint = 0;
     function updateMembraneDuringZoom() {
-      if (membraneRaf) return;
-      membraneRaf = requestAnimationFrame((now) => {
-        membraneRaf = 0;
-        const z = map.getZoom();
-        if (now - lastMembranePaint < (lite ? 88 : 64) ||
-            Number.isFinite(lastMembraneZoom) && Math.abs(z - lastMembraneZoom) < .01)
+      if (membraneEffectRaf !== null) return;
+      membraneEffectRaf = requestAnimationFrame((paintNow) => {
+        membraneEffectRaf = null;
+        const zoom = map.getZoom();
+        const minInterval = mobileLite ? 88 : 64;
+        if (paintNow - lastMembraneInteractivePaint < minInterval) return;
+        if (Number.isFinite(lastMembraneInteractiveZoom) && Math.abs(zoom - lastMembraneInteractiveZoom) < 0.010) return;
+        lastMembraneInteractivePaint = paintNow;
+        lastMembraneInteractiveZoom = zoom;
+        const stateView = getMembraneState(zoom);
+        if (isSafari) {
+          paintSafariWorldImages(stateView);
           return;
-        lastMembranePaint = now;
-        lastMembraneZoom = z;
-        applyMembraneState(z, true);
+        }
+        if (ruinWorldPane.style.filter !== stateView.filter) ruinWorldPane.style.filter = stateView.filter;
+        const nextOpacity = String(stateView.opacity);
+        if (ruinWorldPane.style.opacity !== nextOpacity) ruinWorldPane.style.opacity = nextOpacity;
+        if (ruinWorldPane.style.mixBlendMode !== "normal") ruinWorldPane.style.mixBlendMode = "normal";
       });
     }
+
     function applyMembraneFinalEffect() {
-      if (membraneRaf) cancelAnimationFrame(membraneRaf);
-      membraneRaf = 0;
-      lastMembraneZoom = NaN; lastMembranePaint = 0;
+      if (membraneEffectRaf !== null) {
+        cancelAnimationFrame(membraneEffectRaf);
+        membraneEffectRaf = null;
+      }
+      lastMembraneInteractiveZoom = Number.NaN;
+      lastMembraneInteractivePaint = 0;
       applyMembraneState(map.getZoom(), false);
-      requestAnimationFrame(() => { worldPane.style.willChange = ""; });
+      requestAnimationFrame(() => { ruinWorldPane.style.willChange = ""; });
     }
 
-    // The source atlas marker pane fades gently when zooming in.
+    let markerOpacityRaf = null;
     function updateMarkerOpacity() {
-      const ratio = clamp(map.getZoom() / 3, 0, 1);
-      map.getPane("markerPane").style.opacity = String(Math.max(.3, 1 - ratio * .7));
+      if (markerOpacityRaf) return;
+      markerOpacityRaf = requestAnimationFrame(() => {
+        const currentZoom = map.getZoom();
+        let targetOpacity = 1.0;
+        if (currentZoom > 0) {
+          const ratio = (currentZoom - 0) / (3 - 0);
+          targetOpacity = 1.0 - (ratio * 0.7);
+        }
+        targetOpacity = Math.max(0.3, targetOpacity);
+        const markerPane = map.getPane("markerPane");
+        if (markerPane) markerPane.style.opacity = String(targetOpacity);
+        markerOpacityRaf = null;
+      });
     }
 
-    // Mount the centre atlas copy and start at the same fitBounds view.
     map.fitBounds(bounds, { animate: false });
-    setCopyVisible(0, true);
-    map.on("move zoom", scheduleCopies);
-    map.on("moveend zoomend", () => synchronizeCopies(true));
-    map.on("moveend", () => { normalizeWorldPosition(); applyMembraneFinalEffect(); });
+    addMapLayerOnce(worldOverlays[1]);
+    mountSiteMarkerCopiesByOffset([0]);
+    activeWrappedWorldCopies.add(0);
+    map.on("move zoom", scheduleVisibleWrappedWorldCopies);
+    map.on("moveend zoomend", () => syncVisibleWrappedWorldCopies({ allowUnload: true }));
     map.on("zoomstart", () => {
       applyMembraneState(map.getZoom(), true);
-      if (!isSafari) worldPane.style.willChange = "filter, opacity";
-      lastMembraneZoom = NaN; lastMembranePaint = 0;
+      if (!isSafari) ruinWorldPane.style.willChange = "filter, opacity";
+      lastMembraneInteractiveZoom = Number.NaN;
+      lastMembraneInteractivePaint = 0;
     });
-    map.on("zoom", () => { updateMembraneDuringZoom(); updateMarkerOpacity(); });
+    map.on("zoom", updateMembraneDuringZoom);
+    map.on("zoom", updateMarkerOpacity);
     map.on("zoomend", applyMembraneFinalEffect);
-    if (isSafari) overlays.forEach(layer => layer.on("load add", () =>
-      requestAnimationFrame(applyMembraneFinalEffect)));
-    synchronizeCopies(true);
+    map.on("moveend", () => {
+      normalizeWorldPosition();
+      applyMembraneFinalEffect();
+    });
+    if (isSafari) {
+      worldOverlays.forEach(layer => layer.on("add load", () => {
+        requestAnimationFrame(() => paintSafariWorldImages(getMembraneState(map.getZoom())));
+      }));
+    }
+    syncVisibleWrappedWorldCopies({ allowUnload: true });
     applyMembraneFinalEffect();
     updateMarkerOpacity();
 
-    // -------------------------------------------------------------------
-    // Fine adjustments. Ordinary dragging, zooming and touch gestures remain
-    // Leaflet-native. Alt+drag is damped to 20%, arrows move 1 CSS pixel.
-    // -------------------------------------------------------------------
+    // precise alt-drag + arrow movement -------------------------------
     let fineDrag = null;
     const fineCarry = { x: 0, y: 0 };
     function panPrecise(dx, dy) {
       fineCarry.x += dx;
       fineCarry.y += dy;
-      const stepX = Math.trunc(fineCarry.x), stepY = Math.trunc(fineCarry.y);
+      const stepX = Math.trunc(fineCarry.x);
+      const stepY = Math.trunc(fineCarry.y);
       fineCarry.x -= stepX;
       fineCarry.y -= stepY;
       if (stepX || stepY) map.panBy([-stepX, -stepY], { animate: false });
     }
     stage.addEventListener("pointerdown", event => {
       if (!(event.altKey && event.pointerType === "mouse" && event.button === 0)) return;
-      event.stopPropagation();
       event.preventDefault();
+      event.stopPropagation();
       fineDrag = { id: event.pointerId, x: event.clientX, y: event.clientY };
       map.dragging.disable();
-      stage.setPointerCapture?.(event.pointerId);
-    }, true);
-    stage.addEventListener("mousedown", event => {
-      if (fineDrag && event.altKey) {
-        event.preventDefault(); event.stopPropagation();
-      }
+      stage.setPointerCapture && stage.setPointerCapture(event.pointerId);
     }, true);
     stage.addEventListener("pointermove", event => {
       if (!fineDrag || event.pointerId !== fineDrag.id) return;
-      event.preventDefault(); event.stopPropagation();
-      panPrecise((event.clientX - fineDrag.x) * .2, (event.clientY - fineDrag.y) * .2);
-      fineDrag.x = event.clientX; fineDrag.y = event.clientY;
+      event.preventDefault();
+      event.stopPropagation();
+      panPrecise((event.clientX - fineDrag.x) * 0.2, (event.clientY - fineDrag.y) * 0.2);
+      fineDrag.x = event.clientX;
+      fineDrag.y = event.clientY;
     }, true);
     function stopFineDrag(event) {
       if (!fineDrag || event.pointerId !== fineDrag.id) return;
@@ -443,35 +1192,68 @@
     stage.addEventListener("lostpointercapture", stopFineDrag, true);
 
     function fitMap() { map.fitBounds(bounds, { animate: false }); }
-    tools.querySelectorAll("[data-view]").forEach(button =>
+    exportTools.querySelectorAll("[data-view]").forEach(button => {
       button.addEventListener("click", () => {
         const action = button.dataset.view;
         if (action === "fit") return fitMap();
-        map.zoomIn(action === "in" ? .35 : -.35, { animate: true });
-      })
-    );
+        if (action === "in") map.zoomIn(0.35, { animate: true });
+        else map.zoomOut(0.35, { animate: true });
+      });
+    });
 
-    // -------------------------------------------------------------------
-    // 4K/8K export: render the ORIGINAL vector SVG into a new high-resolution
-    // canvas using the exact Leaflet viewport + production membrane.
-    // Never capture a CSS-scaled bitmap from the on-screen map.
-    // -------------------------------------------------------------------
+    // ruler drag ---------------------------------------------------------
+    ruler.addEventListener("pointerdown", event => {
+      if (!state.settings.rulerVisible) return;
+      if (event.target === rulerClose) return;
+      state.ruler.dragging = true;
+      state.ruler.dragId = event.pointerId;
+      state.ruler.lastX = event.clientX;
+      state.ruler.lastY = event.clientY;
+      ruler.classList.add("dragging");
+      ruler.setPointerCapture && ruler.setPointerCapture(event.pointerId);
+      event.preventDefault();
+      event.stopPropagation();
+    });
+    ruler.addEventListener("pointermove", event => {
+      if (!state.ruler.dragging || event.pointerId !== state.ruler.dragId) return;
+      state.ruler.x += event.clientX - state.ruler.lastX;
+      state.ruler.y += event.clientY - state.ruler.lastY;
+      state.ruler.lastX = event.clientX;
+      state.ruler.lastY = event.clientY;
+      updateRulerPosition();
+      event.preventDefault();
+      event.stopPropagation();
+    });
+    function endRulerDrag(event) {
+      if (!state.ruler.dragging || event.pointerId !== state.ruler.dragId) return;
+      state.ruler.dragging = false;
+      state.ruler.dragId = null;
+      ruler.classList.remove("dragging");
+    }
+    ruler.addEventListener("pointerup", endRulerDrag);
+    ruler.addEventListener("pointercancel", endRulerDrag);
+    ruler.addEventListener("lostpointercapture", endRulerDrag);
+
+    // export -------------------------------------------------------------
     const svgImage = new Image();
     svgImage.decoding = "async";
     svgImage.src = MAP_URL;
 
-    function loadedImage(image) {
-      if (image.complete)
+    function waitForImage(image) {
+      if (image.complete) {
         return image.naturalWidth > 0
-          ? Promise.resolve(image) : Promise.reject(new Error("SVG 文件加载失败"));
+          ? Promise.resolve(image)
+          : Promise.reject(new Error("SVG 文件加载失败"));
+      }
       return new Promise((resolve, reject) => {
-        image.addEventListener("load", () => resolve(image), { once:true });
-        image.addEventListener("error", () => reject(new Error("SVG 文件加载失败")), { once:true });
+        image.addEventListener("load", () => resolve(image), { once: true });
+        image.addEventListener("error", () => reject(new Error("SVG 文件加载失败")), { once: true });
       });
     }
-    function toBlob(canvas) {
-      return new Promise((resolve,reject) => canvas.toBlob(blob =>
-        blob ? resolve(blob) : reject(new Error("无法编码 PNG")), "image/png"));
+    function canvasToBlob(canvas) {
+      return new Promise((resolve, reject) => {
+        canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error("无法编码 PNG")), "image/png");
+      });
     }
     function transfer(slope, intercept) {
       return '<feFuncR type="linear" slope="' + slope + '" intercept="' + intercept +
@@ -479,34 +1261,32 @@
         '"/><feFuncB type="linear" slope="' + slope + '" intercept="' + intercept + '"/>';
     }
     async function filteredSvgImage(blurSvg, membrane) {
-      // Safari fallback when 2D canvas filters are not implemented. The SVG
-      // remains vector-based and is never replaced by a screen snapshot.
       const response = await fetch(MAP_URL);
       if (!response.ok) throw new Error("无法读取 SVG 文件");
       const original = await response.text();
       const t = membrane.sepia;
       const matrix = [
-        mix(1,.393,t),.769*t,.189*t,0,0,
-        .349*t,mix(1,.686,t),.168*t,0,0,
-        .272*t,.534*t,mix(1,.131,t),0,0,
-        0,0,0,1,0
+        mix(1, .393, t), .769 * t, .189 * t, 0, 0,
+        .349 * t, mix(1, .686, t), .168 * t, 0, 0,
+        .272 * t, .534 * t, mix(1, .131, t), 0, 0,
+        0, 0, 0, 1, 0
       ].join(" ");
       const filter = '<filter id="pure-film" x="-5%" y="-5%" width="110%" height="110%" color-interpolation-filters="sRGB">' +
         '<feGaussianBlur in="SourceGraphic" stdDeviation="' + blurSvg + '" result="blur"/>' +
         '<feComponentTransfer in="blur" result="contrast">' +
-        transfer(membrane.contrast,(1-membrane.contrast)/2) + '</feComponentTransfer>' +
+        transfer(membrane.contrast, (1 - membrane.contrast) / 2) + '</feComponentTransfer>' +
         '<feComponentTransfer in="contrast" result="bright">' +
-        transfer(membrane.brightness,0) + '</feComponentTransfer>' +
+        transfer(membrane.brightness, 0) + '</feComponentTransfer>' +
         '<feColorMatrix in="bright" type="matrix" values="' + matrix + '" result="sepia"/>' +
         '<feComponentTransfer in="sepia">' +
-        transfer(1-2*membrane.invert,membrane.invert) + '</feComponentTransfer></filter>';
+        transfer(1 - 2 * membrane.invert, membrane.invert) + '</feComponentTransfer></filter>';
       const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4000 3000" width="4000" height="3000">' +
         '<defs>' + filter + '</defs><g filter="url(#pure-film)">' + original + '</g></svg>';
-      const url = URL.createObjectURL(new Blob([svg],{type:"image/svg+xml"}));
+      const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
       try {
         const filtered = new Image();
         filtered.src = url;
-        await loadedImage(filtered);
+        await waitForImage(filtered);
         return { image: filtered, url };
       } catch (error) {
         URL.revokeObjectURL(url);
@@ -515,85 +1295,161 @@
     }
 
     function snapshotViewport() {
-      const z = map.getZoom(), center = map.getCenter();
-      const projection = map.project(center, z);
-      const size = map.getSize();
-      // Snapshot the exact Leaflet state to guard against drags during export.
-      return { z, center, size, projection };
+      return {
+        z: map.getZoom(),
+        center: map.getCenter(),
+        size: map.getSize(),
+        projection: map.project(map.getCenter(), map.getZoom())
+      };
     }
     function projectToScreen(position, snap) {
       const p = map.project(position, snap.z);
-      return { x:p.x - snap.projection.x + snap.size.x/2,
-        y:p.y - snap.projection.y + snap.size.y/2 };
+      return {
+        x: p.x - snap.projection.x + snap.size.x / 2,
+        y: p.y - snap.projection.y + snap.size.y / 2
+      };
+    }
+
+    function drawPrintFrameToCanvas(ctx, scaleX, scaleY) {
+      if (!state.settings.frameVisible || !state.frameRect) return;
+      const f = state.frameRect;
+      ctx.save();
+      ctx.strokeStyle = "rgba(48,43,37,.18)";
+      ctx.lineWidth = Math.max(1, scaleX * 0.8);
+      ctx.strokeRect(f.outerX * scaleX, f.outerY * scaleY, f.outerW * scaleX, f.outerH * scaleY);
+      ctx.strokeStyle = "rgba(48,43,37,.34)";
+      ctx.strokeRect(f.trimX * scaleX, f.trimY * scaleY, f.trimW * scaleX, f.trimH * scaleY);
+      ctx.setLineDash([5 * scaleX, 4 * scaleX]);
+      ctx.strokeStyle = "rgba(48,43,37,.11)";
+      ctx.strokeRect(f.safeX * scaleX, f.safeY * scaleY, f.safeW * scaleX, f.safeH * scaleY);
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.moveTo(f.foldX * scaleX, f.trimY * scaleY);
+      ctx.lineTo(f.foldX * scaleX, (f.trimY + f.trimH) * scaleY);
+      ctx.strokeStyle = "rgba(48,43,37,.25)";
+      ctx.stroke();
+      const tagX = f.outerX * scaleX;
+      const tagY = Math.max(12 * scaleY, f.outerY * scaleY - 20 * scaleY);
+      const text = "A4 spread · fold → A5 book · bleed " + f.bleed + "mm";
+      const fontPx = 10 * scaleY;
+      ctx.font = "400 " + fontPx + "px IBM Plex Mono, monospace";
+      const tw = ctx.measureText(text).width;
+      ctx.fillStyle = "rgba(255,255,251,.78)";
+      ctx.fillRect(tagX, tagY, tw + 12 * scaleX, 16 * scaleY);
+      ctx.strokeStyle = "rgba(48,43,37,.08)";
+      ctx.strokeRect(tagX, tagY, tw + 12 * scaleX, 16 * scaleY);
+      ctx.fillStyle = "rgba(40,37,32,.72)";
+      ctx.textBaseline = "middle";
+      ctx.fillText(text, tagX + 6 * scaleX, tagY + 8 * scaleY);
+      ctx.restore();
+    }
+
+    function roundedRect(ctx, x, y, w, h, r) {
+      const rr = Math.min(r, w / 2, h / 2);
+      ctx.beginPath();
+      ctx.moveTo(x + rr, y);
+      ctx.arcTo(x + w, y, x + w, y + h, rr);
+      ctx.arcTo(x + w, y + h, x, y + h, rr);
+      ctx.arcTo(x, y + h, x, y, rr);
+      ctx.arcTo(x, y, x + w, y, rr);
+      ctx.closePath();
+    }
+
+    function drawRulerToCanvas(ctx, scaleX, scaleY) {
+      if (!state.settings.rulerVisible) return;
+      const stageRect = stage.getBoundingClientRect();
+      const rulerRect = ruler.getBoundingClientRect();
+      const x = (rulerRect.left - stageRect.left) * scaleX;
+      const y = (rulerRect.top - stageRect.top) * scaleY;
+      const w = rulerRect.width * scaleX;
+      const h = rulerRect.height * scaleY;
+      if (x > ctx.canvas.width || y > ctx.canvas.height || x + w < 0 || y + h < 0) return;
+      const padX = 12 * scaleX;
+      const padY = 10 * scaleY;
+      ctx.save();
+      ctx.fillStyle = "rgba(250,247,239,.78)";
+      ctx.strokeStyle = "rgba(50,47,40,.14)";
+      roundedRect(ctx, x, y, w, h, 6 * scaleX);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "rgba(40,37,32,.84)";
+      ctx.font = "400 " + (10 * scaleY) + "px IBM Plex Mono, monospace";
+      ctx.textBaseline = "top";
+      ctx.fillText("声程标尺", x + padX, y + padY);
+      const trackTop = y + 28 * scaleY;
+      const itemGap = 6 * scaleX;
+      const trackWidth = w - padX * 2;
+      const itemWidth = (trackWidth - itemGap * 3) / 4;
+      SOUND_SCALE.forEach((item, index) => {
+        const cx = x + padX + itemWidth * index + itemGap * index + itemWidth / 2;
+        const diameter = item.diameter * scaleX;
+        const cy = trackTop + 18 * scaleY;
+        ctx.beginPath();
+        ctx.arc(cx, cy, diameter / 2, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(40,37,32,.88)";
+        ctx.fill();
+        ctx.fillStyle = "rgba(40,37,32,.76)";
+        ctx.font = "400 " + (9 * scaleY) + "px IBM Plex Mono, monospace";
+        const label = item.seconds.toFixed(item.seconds < 0.1 ? 2 : item.seconds < 1 ? 2 : 1) + "s";
+        const lw = ctx.measureText(label).width;
+        ctx.fillText(label, cx - lw / 2, y + 52 * scaleY);
+      });
+      ctx.font = "400 " + (8.6 * scaleY) + "px IBM Plex Mono, monospace";
+      ctx.fillStyle = "rgba(40,37,32,.68)";
+      const caption = "以声程标定，不直接换算为目测长度";
+      ctx.fillText(caption, x + padX, y + h - 14 * scaleY);
+      ctx.restore();
     }
 
     async function exportPNG(outputWidth) {
-      if (exporting) return;
-      exporting = true;
+      if (state.exporting) return;
+      state.exporting = true;
       exportButtons.forEach(button => { button.disabled = true; });
       const snap = snapshotViewport();
-      // Capture the actual full-window viewport, without stretching to 4:3.
-      // 4000 / 8000 specify output width; height follows the live aspect ratio.
-      const outputHeight = Math.max(1, Math.round(
-        outputWidth * snap.size.y / Math.max(1, snap.size.x)
-      ));
-      showStatus("正在绘制 " + outputWidth + " × " + outputHeight + " SVG 高清截图…");
+      const outputHeight = Math.max(1, Math.round(outputWidth * snap.size.y / Math.max(1, snap.size.x)));
+      setStatus("正在绘制 " + outputWidth + " × " + outputHeight + " SVG 高清截图…");
       try {
-        await loadedImage(svgImage);
+        await waitForImage(svgImage);
         await new Promise(resolve => requestAnimationFrame(resolve));
         const canvas = document.createElement("canvas");
         canvas.width = outputWidth;
         canvas.height = outputHeight;
         const ctx = canvas.getContext("2d", { alpha: false });
         if (!ctx) throw new Error("浏览器无法创建导出画布");
+
         const scaleX = outputWidth / snap.size.x;
         const scaleY = outputHeight / snap.size.y;
         const membrane = getMembraneState(snap.z);
-
-        // Match Safari's own image-level filter if that renderer is active.
-        if (isSafari) {
-          const ratio = clamp((snap.z - 1)/7,0,1);
-          membrane.contrast = Math.min(1.45,(1.8-ratio*.8) *
-            mix(1,.96,warmT) * mix(1,.91,nightT));
-          membrane.brightness = mix(.96,.83,warmT) * mix(1,.83,nightT);
-          membrane.sepia = mix(mix(.33,.50,warmT),.08,nightT);
-          membrane.invert = mix(0,.88,nightT) * (1-ratio*.15) + ratio*.15;
-          membrane.blend = nightT > .12 ? "normal" : "multiply";
-        }
-
-        ctx.fillStyle = cssRgb(interpTriplet(paper));
+        ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--paper").trim() || "#fffffb";
         ctx.fillRect(0, 0, outputWidth, outputHeight);
 
         let fallback = null;
         const canvasHasFilters = "filter" in ctx;
         try {
           if (!canvasHasFilters) {
-            // Express blur in SVG user units, not in output CSS pixels.
-            // CRS.Simple: at zoom z, 1 SVG world unit = 2^z CSS px.
-            const blurSvg = membrane.blur / Math.max(Math.pow(2,snap.z), .00001);
+            const blurSvg = membrane.blur / Math.max(Math.pow(2, snap.z), 0.00001);
             fallback = await filteredSvgImage(blurSvg, membrane);
           }
-
-          // One or three world copies depending on current Leaflet bounds.
-          // Rasterization always samples the source vector at output size.
           for (const offset of copyOffsets) {
-            const upperLeft = projectToScreen([HEIGHT,offset*WIDTH], snap);
-            const lowerRight = projectToScreen([0,(offset+1)*WIDTH], snap);
-            const x = upperLeft.x * scaleX, y = upperLeft.y * scaleY;
-            const w = (lowerRight.x-upperLeft.x)*scaleX;
-            const h = (lowerRight.y-upperLeft.y)*scaleY;
-            if (x >= outputWidth || x+w <= 0 || y >= outputHeight || y+h <= 0) continue;
+            const upperLeft = projectToScreen([HEIGHT, offset * WIDTH], snap);
+            const lowerRight = projectToScreen([0, (offset + 1) * WIDTH], snap);
+            const x = upperLeft.x * scaleX;
+            const y = upperLeft.y * scaleY;
+            const w = (lowerRight.x - upperLeft.x) * scaleX;
+            const h = (lowerRight.y - upperLeft.y) * scaleY;
+            if (x >= outputWidth || x + w <= 0 || y >= outputHeight || y + h <= 0) continue;
             ctx.save();
             ctx.globalAlpha = membrane.opacity;
             ctx.globalCompositeOperation = membrane.blend === "multiply" ? "multiply" : "source-over";
             if (canvasHasFilters) {
-              ctx.filter = "blur(" + (membrane.blur*scaleX).toFixed(3) + "px) " +
+              ctx.filter =
+                "blur(" + (membrane.blur * scaleX).toFixed(3) + "px) " +
                 "contrast(" + membrane.contrast.toFixed(3) + ") " +
                 "brightness(" + membrane.brightness.toFixed(3) + ") " +
                 "sepia(" + membrane.sepia.toFixed(3) + ") " +
                 "invert(" + membrane.invert.toFixed(3) + ")";
             }
-            ctx.drawImage(fallback ? fallback.image : svgImage,x,y,w,h);
+            ctx.drawImage(fallback ? fallback.image : svgImage, x, y, w, h);
             ctx.restore();
           }
         } finally {
@@ -601,82 +1457,112 @@
         }
 
         ctx.save();
-        ctx.fillStyle = cssRgb(interpTriplet(ink));
+        ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--marker-ink").trim() || "#111";
         ctx.shadowColor = "rgba(0,0,0,.17)";
         ctx.shadowBlur = 2.5 * scaleX;
-        const markerOpacity = Math.max(.3, 1 - clamp(snap.z/3,0,1) * .7);
-        ctx.globalAlpha = markerOpacity;
-        let visiblePoints = 0;
-        for (const offset of copyOffsets) for (const entry of siteEntries) {
-          const p = projectToScreen([entry.base[0],entry.base[1]+offset*WIDTH],snap);
-          const x = p.x*scaleX, y = p.y*scaleY;
-          const r = (entry.site.type === "record" ? 4 : 5) * scaleX / 2;
-          if (x < -r || x > outputWidth+r || y < -r || y > outputHeight+r) continue;
-          ctx.beginPath();
-          ctx.arc(x,y,r,0,2*Math.PI);
-          ctx.fill();
-          visiblePoints++;
+        ctx.globalAlpha = parseFloat(map.getPane("markerPane").style.opacity || "1");
+        const markerScale = state.settings.markerScale;
+        for (const offset of copyOffsets) {
+          for (const entry of siteEntries) {
+            const p = projectToScreen([entry.base[0], entry.base[1] + offset * WIDTH], snap);
+            const x = p.x * scaleX;
+            const y = p.y * scaleY;
+            const r = ((entry.site.type === "record" ? 4 : 5) * markerScale * scaleX) / 2;
+            if (x < -r || x > outputWidth + r || y < -r || y > outputHeight + r) continue;
+            ctx.beginPath();
+            ctx.arc(x, y, r, 0, Math.PI * 2);
+            ctx.fill();
+          }
         }
         ctx.restore();
-        const blob = await toBlob(canvas);
+
+        drawPrintFrameToCanvas(ctx, scaleX, scaleY);
+        drawRulerToCanvas(ctx, scaleX, scaleY);
+
+        const blob = await canvasToBlob(canvas);
         const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = "ruin-atlas-pure-map-" + outputWidth + "x" + outputHeight + ".png";
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = "ruin-atlas-pure-map-" + outputWidth + "x" + outputHeight + ".png";
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
         setTimeout(() => URL.revokeObjectURL(url), 30000);
-        showStatus("已生成 " + outputWidth + " × " + outputHeight +
-          " · " + visiblePoints + " visible markers", true);
+        setStatus("已生成 " + outputWidth + " × " + outputHeight + " PNG", true);
       } catch (error) {
         console.error("[Pure Map] export error", error);
-        showStatus("导出失败：" + (error?.message || "未知错误"));
+        setStatus("导出失败：" + (error && error.message ? error.message : "未知错误"));
       } finally {
-        exporting = false;
+        state.exporting = false;
         exportButtons.forEach(button => { button.disabled = false; });
       }
     }
 
-    exportButtons.forEach(button => button.addEventListener("click", () =>
-      exportPNG(Number(button.dataset.exportWidth))));
-    hotspot.addEventListener("click", () => tools.classList.toggle("is-open"));
-    tools.querySelector(".close").addEventListener("click", () => tools.classList.remove("is-open"));
+    exportButtons.forEach(button => {
+      button.addEventListener("click", () => exportPNG(Number(button.dataset.exportWidth)));
+    });
+
+    exportHotspot.addEventListener("click", () => exportTools.classList.toggle("is-open"));
+    exportTools.querySelector(".close").addEventListener("click", () => exportTools.classList.remove("is-open"));
+
     document.addEventListener("keydown", event => {
-      if (event.key === "Escape") tools.classList.remove("is-open");
-      if (/^(INPUT|TEXTAREA|SELECT)$/.test(event.target?.tagName || "") ||
-          event.metaKey || event.ctrlKey) return;
-      const step = event.altKey ? .25 : event.shiftKey ? 12 : 1;
-      const directions = {
-        ArrowLeft: [step,0], ArrowRight:[-step,0],
-        ArrowUp:[0,step], ArrowDown:[0,-step]
-      };
-      if (directions[event.key]) {
+      if (event.key === "Escape") {
+        exportTools.classList.remove("is-open");
+        openLab(false);
+      }
+      if (/^(INPUT|TEXTAREA|SELECT)$/.test(event.target && event.target.tagName || "") || event.metaKey || event.ctrlKey) return;
+      const step = event.altKey ? 0.25 : event.shiftKey ? 12 : 1;
+      const move = {
+        ArrowLeft: [step, 0],
+        ArrowRight: [-step, 0],
+        ArrowUp: [0, step],
+        ArrowDown: [0, -step]
+      }[event.key];
+      if (move) {
         event.preventDefault();
-        panPrecise(...directions[event.key]);
+        panPrecise(move[0], move[1]);
       } else if (event.key === "+" || event.key === "=") {
-        event.preventDefault(); map.zoomIn(.2);
+        event.preventDefault();
+        map.zoomIn(0.2);
       } else if (event.key === "-" || event.key === "_") {
-        event.preventDefault(); map.zoomOut(.2);
+        event.preventDefault();
+        map.zoomOut(0.2);
       } else if (event.key === "0") {
-        event.preventDefault(); fitMap();
+        event.preventDefault();
+        fitMap();
       } else if (event.key.toLowerCase() === "e" && !event.altKey && !event.repeat) {
-        event.preventDefault(); exportPNG(4000);
+        event.preventDefault();
+        exportPNG(4000);
       }
     });
 
-    if ("ResizeObserver" in window) new ResizeObserver(() => {
-      map.invalidateSize({ debounceMoveend: true });
-      // The map may need to fit a smaller screen after orientation changes.
-      const fitZoom = Math.log2(Math.min(
-        Math.max(1,stage.clientWidth)/WIDTH,
-        Math.max(1,stage.clientHeight)/HEIGHT
-      ));
-      map.setMinZoom(Math.min(-1.8,fitZoom-.2));
-    }).observe(stage);
+    if ("ResizeObserver" in window) {
+      new ResizeObserver(() => {
+        map.invalidateSize({ debounceMoveend: true });
+        map.setMinZoom(Math.min(
+          -1.8,
+          Math.log2(Math.min(
+            Math.max(1, stage.clientWidth) / WIDTH,
+            Math.max(1, stage.clientHeight) / HEIGHT
+          )) - 0.2
+        ));
+        updatePrintFrame();
+        if (!state.ruler.dragging && !state.ruler.initialized) placeRulerBottomRight();
+      }).observe(stage);
+    }
+
+    resetSettings();
+    placeRulerBottomRight();
+    updatePrintFrame();
+
     window.PureRuinMap = Object.freeze({
-      map, exportPNG, fitMap,
-      getView: () => ({center:map.getCenter(),zoom:map.getZoom()}),
+      map,
+      exportPNG,
+      fitMap,
+      openLab,
+      placeRulerBottomRight,
+      getView: () => ({ center: map.getCenter(), zoom: map.getZoom() }),
+      getSettings: () => ({ ...state.settings }),
       siteCount: siteEntries.length
     });
   })();
