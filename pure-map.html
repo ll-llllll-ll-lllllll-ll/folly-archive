@@ -29,6 +29,8 @@
     .leaflet-container.leaflet-drag-target, .leaflet-grab.leaflet-drag-target { cursor: grabbing; }
     .leaflet-control-container { display: none; }
     .leaflet-image-layer { image-rendering: auto !important; }
+    /* From production style.css: do not keep a stale bitmap compositor layer on zoom. */
+    .leaflet-zoom-anim .leaflet-image-layer { will-change: auto; }
     .leaflet-marker-icon.ruin-marker {
       border: none; background: none; pointer-events: none !important;
     }
