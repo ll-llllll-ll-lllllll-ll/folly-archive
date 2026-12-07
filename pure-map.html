@@ -14,13 +14,15 @@
       margin: 0; width: 100%; height: 100%; overflow: hidden;
       background: var(--paper);
     }
-    body { display: grid; place-items: center; font-family: "IBM Plex Mono", ui-monospace, monospace; }
-    /* Fixed 4:3 crop: the preview and every exported image have the same framing. */
+    body { font-family: "IBM Plex Mono", ui-monospace, monospace; }
+    /* Unbounded viewport. The native SVG retains its proportions, but the
+       Leaflet canvas fills the entire available browser window. */
     #pure-map {
-      position: relative;
-      width: min(100vw, 133.333333vh);
-      width: min(100vw, 133.333333dvh);
-      aspect-ratio: 4 / 3;
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      height: 100dvh;
       overflow: hidden;
       background: var(--paper);
     }
@@ -529,8 +531,12 @@
       if (exporting) return;
       exporting = true;
       exportButtons.forEach(button => { button.disabled = true; });
-      const outputHeight = Math.round(outputWidth * HEIGHT / WIDTH);
       const snap = snapshotViewport();
+      // Capture the actual full-window viewport, without stretching to 4:3.
+      // 4000 / 8000 specify output width; height follows the live aspect ratio.
+      const outputHeight = Math.max(1, Math.round(
+        outputWidth * snap.size.y / Math.max(1, snap.size.x)
+      ));
       showStatus("正在绘制 " + outputWidth + " × " + outputHeight + " SVG 高清截图…");
       try {
         await loadedImage(svgImage);
