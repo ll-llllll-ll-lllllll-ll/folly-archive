@@ -151,7 +151,11 @@
     const lite = matchMedia("(max-width: 680px)").matches;
     const map = L.map("map", {
       crs: L.CRS.Simple,
-      minZoom: -1.8, maxZoom: 8,
+      // Keep the production max zoom, but let narrow screens fit all 4000px.
+      minZoom: Math.min(-1.8, Math.log2(Math.min(
+        Math.max(1,stage.clientWidth) / WIDTH,
+        Math.max(1,stage.clientHeight) / HEIGHT
+      )) - .2), maxZoom: 8,
       zoomControl: false, attributionControl: false,
       inertia: !lite,
       zoomAnimation: !lite, fadeAnimation: !lite, markerZoomAnimation: !lite,
@@ -557,8 +561,8 @@
         try {
           if (!canvasHasFilters) {
             // Express blur in SVG user units, not in output CSS pixels.
-            const svgUnitsToCanvas = snap.size.x / (WIDTH * Math.pow(2,snap.z));
-            const blurSvg = membrane.blur / Math.max(svgUnitsToCanvas, .00001);
+            // CRS.Simple: at zoom z, 1 SVG world unit = 2^z CSS px.
+            const blurSvg = membrane.blur / Math.max(Math.pow(2,snap.z), .00001);
             fallback = await filteredSvgImage(blurSvg, membrane);
           }
 
@@ -653,8 +657,15 @@
       }
     });
 
-    if ("ResizeObserver" in window) new ResizeObserver(() => map.invalidateSize())
-      .observe(stage);
+    if ("ResizeObserver" in window) new ResizeObserver(() => {
+      map.invalidateSize({ debounceMoveend: true });
+      // The map may need to fit a smaller screen after orientation changes.
+      const fitZoom = Math.log2(Math.min(
+        Math.max(1,stage.clientWidth)/WIDTH,
+        Math.max(1,stage.clientHeight)/HEIGHT
+      ));
+      map.setMinZoom(Math.min(-1.8,fitZoom-.2));
+    }).observe(stage);
     window.PureRuinMap = Object.freeze({
       map, exportPNG, fitMap,
       getView: () => ({center:map.getCenter(),zoom:map.getZoom()}),
