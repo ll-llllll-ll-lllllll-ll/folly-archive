@@ -19,6 +19,32 @@
   </script>
   <script src="ruin-language.js?v=121-device-init"></script>
   <link rel="stylesheet" href="rights-notice.css?v=20261011-01">
+<style>
+  .mr-tab { display:inline-flex;align-items:center;gap:10px;color:var(--mechanics-ink-strong,var(--reader-text));letter-spacing:.04em;font:400 15px/1.2 "IBM Plex Sans JP","Noto Sans SC",sans-serif;height:40px;text-decoration:none;border-bottom:1px solid var(--reader-line-strong);transition:color .15s,border-color .15s }
+  .mr-tab:hover,.mr-tab:focus-visible {color:var(--reader-text);border-color:currentColor;background:var(--reader-hover)}
+  .mr-tab i {display:block;width:7px;height:7px;border-top:1px solid;border-right:1px solid;position:relative;margin:0 3px 0 5px}
+  .mr-tab i:before{content:"";position:absolute;top:0;right:0;width:9px;height:1px;background:currentColor;transform:rotate(-45deg);transform-origin:right}
+  @media(min-width:801px){
+    html:lang(en) body #engineering-index .engineering-title {font-size:clamp(15px,1.04vw,21px)!important;letter-spacing:0;min-height:30px}
+    html:lang(ja) body #engineering-index .engineering-title {font-size:clamp(18px,1.28vw,23px)!important;min-height:30px}
+  }
+  @media(max-width:510px){
+    html body .mechanics-topbar .reader-tone-control[data-mr-tone]{position:absolute!important;top:calc(var(--mobile-safe-top) + 35px)!important;right:10px!important;height:32px!important;padding:0!important}
+    html body .mechanics-topbar .mobile-database-titlebar.mobile-database-titlebar-v118 {width:calc(100% - 135px)!important}
+    html body .mechanics-topbar .mobile-database-titlebar-v118 .mobile-database-toggle .mobile-database-title{white-space:normal!important;line-height:1.14}
+    html:lang(zh) body .mobile-database-titlebar-v118 .mobile-database-title{font-size:clamp(16px,5vw,21px)}
+    html:lang(ja) body .mobile-database-titlebar-v118 .mobile-database-title{font-size:clamp(13px,3.85vw,18px)}
+  }
+  .mr-tab [lang]{display:none}
+  html:lang(zh) .mr-tab [lang=zh],html:lang(en) .mr-tab [lang=en],html:lang(ja) .mr-tab [lang=ja]{display:inline}
+  #project-index .mr-tab {position:absolute;top:13px;left:34px}
+  .mobile-database-handlebar .mr-tab {display:none}
+  @media(max-width:800px){
+    #project-index .mr-tab{display:none}
+    .mobile-database-handlebar .mr-tab {display:inline-flex;margin-left:auto;padding:0 14px 0 9px;height:43px;border:0;font-size:13px;gap:7px}
+    .mr-tab svg {width:18px;height:18px}
+  }
+  </style>
 </head>
 <body>
   <header class="mechanics-topbar" aria-label="site tools">
@@ -27,7 +53,7 @@
       <a href="index.html" data-i18n="archive">遗构馆 ↗</a>
     </nav>
 
-    <div class="reader-tone-control" aria-label="reader tone">
+    <div class="reader-tone-control" data-mr-tone aria-label="reader tone">
       <span class="reader-tone-icon" aria-hidden="true">☼</span>
       <div class="reader-tone-track-wrap">
         <input class="reader-tone-slider" data-reader-tone type="range" min="0" max="100" value="0" step="1" aria-label="阅读环境">
@@ -63,6 +89,7 @@
 
   <main class="mechanics-shell">
     <aside id="project-index" class="project-index" aria-label="works and projects">
+      <a class="mr-tab" href="./ruin-mechanics/"><svg aria-hidden="true" viewBox="0 0 32 32" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.15"><path d="M14 2H2v12A14 14 0 0 1 14 2ZM18 2h12v9A14 14 0 0 0 18 2ZM30 21v9h-8A14 14 0 0 0 30 21ZM7 14V7h18v7a9.2 9.2 0 0 0-18 0ZM7 18v7h5M25 18v7h-5"/></svg><span lang="zh">废墟力学</span><span lang="en">Mechanics of Ruins</span><span lang="ja">廃墟力学</span><i aria-hidden="true"></i></a>
       <div class="project-index-head">
         <p class="project-index-description" data-i18n="databaseIntro">这里收集以「墟构」为目的的创作手法，包括建造废墟园林所用的工法、相关技术、工作记录与实践经验。</p>
         <span class="project-index-divider" aria-hidden="true"></span>
@@ -108,6 +135,10 @@
        The shared ruin-language.js dynamic loader detects data-mechanics-mobile
        and skips injecting a duplicate copy. -->
   <script src="mechanics-mobile.js?v=125-restore-v118-20261011" data-mechanics-mobile="true"></script>
+  <script>
+    const mrHandle = document.querySelector('.mobile-database-handlebar');
+    if(mrHandle) mrHandle.append(document.querySelector('#project-index .mr-tab').cloneNode(true));
+  </script>
   <script src="rights-notice.js?v=20261011-01"></script>
 </body>
 </html>
